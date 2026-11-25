@@ -18,6 +18,7 @@ app = FastAPI(title="Example Super-App (synthetic sandbox)", version="0.1.0")
 # deterministic to demonstrate; a real target's window is microseconds.
 RACE_WINDOW = float(os.getenv("SANDBOX_RACE_WINDOW", "0.2"))
 
+# Global mutable state — intentionally unsafe for the TOCTOU demonstration.
 STATE: dict = {
     "wallet": {"balance": 0},
     "orders": {},   # order_id -> {"paid": int, "refunded_total": int}

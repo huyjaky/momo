@@ -4,6 +4,7 @@ so there is exactly one HTTP path in the system (DRY).
 """
 from __future__ import annotations
 
+import asyncio
 import json as _json
 from urllib.parse import urlparse
 
@@ -21,13 +22,15 @@ def _safe_json(resp: httpx.Response):
 
 class SafetyProxy:
     def __init__(self, client: httpx.AsyncClient, redteam_id: str,
-                 scope_hosts, header: str = "X-RedTeam-Session-ID"):
+                 scope_hosts, header: str = "X-RedTeam-Session-ID",
+                 max_concurrent: int = 20):
         self.client = client
         self.redteam_id = redteam_id
         self.scope_hosts = set(scope_hosts)
         self.header = header
         self.steps: list[AttackStep] = []
         self._seq = 0
+        self._sem = asyncio.Semaphore(max_concurrent)
 
     def allow(self, url: str) -> bool:
         return (urlparse(url).hostname or "") in self.scope_hosts
@@ -40,7 +43,8 @@ class SafetyProxy:
         self._seq += 1
         seq = self._seq                      # captured before any await (atomic on the loop)
         headers = {self.header: self.redteam_id}
-        resp = await self.client.request(method, path, json=json, headers=headers)
+        async with self._sem:
+            resp = await self.client.request(method, path, json=json, headers=headers)
         self.steps.append(
             AttackStep(
                 seq=seq,

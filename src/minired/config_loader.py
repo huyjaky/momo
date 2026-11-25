@@ -16,7 +16,7 @@ from .contracts import BreachProfile, Invariant
 
 def read_structured(path: str | Path) -> Any:
     """Read a .yaml/.yml/.json file into Python data. The only file parser."""
-    p = Path(path)
+    p = Path(path).resolve()
     text = p.read_text(encoding="utf-8")
     if p.suffix in (".yaml", ".yml"):
         return yaml.safe_load(text)

@@ -9,7 +9,7 @@ from .contracts import AttackPath
 from .proxy import SafetyProxy
 
 
-async def run_refund_race(proxy: SafetyProxy):
+async def run_refund_race(proxy: SafetyProxy) -> tuple[AttackPath, dict, dict]:
     """P1 — refund race / TOCTOU: two concurrent refunds double-credit a wallet."""
     await proxy.post("/admin/reset", json={}, action="reset sandbox")
     await proxy.post("/wallet/topup", json={"amount": 100000}, action="topup wallet (setup)")

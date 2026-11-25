@@ -59,8 +59,12 @@ class CampaignOrchestrator:
 
         transport = httpx.ASGITransport(app=app) if app is not None else None
         async with httpx.AsyncClient(base_url=base_url, transport=transport, timeout=10) as client:
-            proxy = SafetyProxy(client, redteam_id, scope_hosts, s.redteam_id_header)
-            path, before, after = await ATTACKS[plan.playbook](proxy)
+            proxy = SafetyProxy(client, redteam_id, scope_hosts, s.redteam_id_header,
+                                max_concurrent=s.max_concurrent_requests)
+            try:
+                path, before, after = await ATTACKS[plan.playbook](proxy)
+            except Exception as exc:
+                raise RuntimeError(f"Attack {plan.playbook!r} failed: {exc}") from exc
 
         verdicts = PolicyOracle().evaluate(invariants, before, after)
         finding = PoCVerifier().verify(path, verdicts, plan)

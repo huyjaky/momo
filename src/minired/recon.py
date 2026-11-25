@@ -50,5 +50,8 @@ class CompromiseSimulator:
             identity=profile.identity,
             scopes=profile.granted_scopes,
             reachable_endpoints=reachable,
-            reachable_tools=[t.name for t in surface.ai_tools],
+            reachable_tools=[
+                t.name for t in surface.ai_tools
+                if not t.callable_by or profile.role in t.callable_by
+            ],
         )

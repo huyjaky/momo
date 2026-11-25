@@ -18,9 +18,10 @@ class Settings(BaseSettings):
 
     # --- LLM leader / workers (see orchestration/topology.yaml) ---------------
     anthropic_api_key: str = ""
-    leader_model: str = "claude-opus-4-8"
+    leader_model: str = "claude-opus-5-5"
     worker_codex_model: str = "gpt-5-codex"
     worker_grok_model: str = "grok-code-fast-1"
+    worker_gemini_model: str = "gemini-2.5-pro"
 
     # --- Target sandbox -------------------------------------------------------
     sandbox_base_url: str = "http://127.0.0.1:8000"
@@ -31,6 +32,7 @@ class Settings(BaseSettings):
     kill_latency_pct: float = 30.0                 # pause if p95 latency +30%
     kill_5xx_pct: float = 5.0                      # pause if 5xx rate > 5%
     kill_cpu_pct: float = 80.0                     # pause if target CPU > 80%
+    max_concurrent_requests: int = 20
     redteam_id_header: str = "X-RedTeam-Session-ID"
 
     # --- Paths ----------------------------------------------------------------

@@ -4,11 +4,12 @@ the reproducible cURL. CONFIRMED only when an invariant is provably broken.
 from __future__ import annotations
 
 from .contracts import AttackPath, Finding, PolicyVerdict, Severity, Verdict
+from .planner import Plan
 from .proxy import to_curl
 
 
 class PoCVerifier:
-    def verify(self, path: AttackPath, verdicts: list[PolicyVerdict], plan) -> Finding:
+    def verify(self, path: AttackPath, verdicts: list[PolicyVerdict], plan: Plan) -> Finding:
         broken = [v for v in verdicts if v.violated]
         confirmed = bool(broken)
         return Finding(

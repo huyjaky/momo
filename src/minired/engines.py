@@ -2,6 +2,7 @@
 
 Each Protocol = exactly one responsibility. If a job already has an interface
 here, implement or extend it; never add a second function doing the same thing.
+Each Protocol mirrors the signature its concrete class actually exposes.
 
 Pipeline:  SurfaceMapper -> CompromiseSimulator -> MultiHopPlanner
            -> SafetyProxy -> PolicyOracle -> PoCVerifier -> BlastRadiusAnalyzer
@@ -9,7 +10,8 @@ Pipeline:  SurfaceMapper -> CompromiseSimulator -> MultiHopPlanner
 """
 from __future__ import annotations
 
-from typing import Optional, Protocol, runtime_checkable
+from pathlib import Path
+from typing import TYPE_CHECKING, Optional, Protocol, runtime_checkable
 
 from .contracts import (
     AttackPath,
@@ -25,6 +27,9 @@ from .contracts import (
     PolicyVerdict,
     SurfaceSpec,
 )
+
+if TYPE_CHECKING:
+    from .planner import Plan
 
 
 @runtime_checkable
@@ -43,7 +48,20 @@ class CompromiseSimulator(Protocol):
 
 @runtime_checkable
 class MultiHopPlanner(Protocol):
-    """LLM observe -> hypothesize -> propose-action loop over trust boundaries."""
+    """Pick a playbook and emit a concrete test plan.
+
+    plan() is what DeterministicPlanner implements today; hypothesize() and
+    next_action() are the target LLM-planner seam (observe -> hypothesize ->
+    propose-action over trust boundaries), not yet implemented.
+    """
+
+    def plan(
+        self,
+        state: CompromisedState,
+        surface: SurfaceSpec,
+        invariants: list[Invariant],
+        registry_path: str,
+    ) -> Plan: ...
 
     def hypothesize(
         self,
@@ -59,11 +77,21 @@ class MultiHopPlanner(Protocol):
 
 @runtime_checkable
 class SafetyProxy(Protocol):
-    """Enforce scope whitelist, tag traffic (X-RedTeam-ID), throttle, kill-switch."""
+    """The only egress to the target: enforce host scope, tag traffic
+    (X-RedTeam-ID), throttle via a semaphore, and record every hop as an
+    AttackStep.
+    """
 
-    def allow(self, step: AttackStep) -> bool: ...
+    def allow(self, url: str) -> bool: ...
 
-    def dispatch(self, step: AttackStep) -> AttackStep: ...
+    async def request(
+        self, method: str, path: str, json=None,
+        actor: str = "attacker", action: str = "",
+    ): ...
+
+    async def get(self, path: str, **kw): ...
+
+    async def post(self, path: str, json=None, **kw): ...
 
 
 @runtime_checkable
@@ -79,7 +107,9 @@ class PolicyOracle(Protocol):
 class PoCVerifier(Protocol):
     """Deterministic adjudication -> Finding with reproducible cURL."""
 
-    def verify(self, path: AttackPath, verdicts: list[PolicyVerdict]) -> Finding: ...
+    def verify(
+        self, path: AttackPath, verdicts: list[PolicyVerdict], plan: Plan
+    ) -> Finding: ...
 
 
 @runtime_checkable
@@ -95,4 +125,4 @@ class BlastRadiusAnalyzer(Protocol):
 class CampaignOrchestrator(Protocol):
     """Drive the whole campaign; wire leader + workers via the artifact bus."""
 
-    def run(self, config: CampaignConfig) -> CampaignState: ...
+    def run(self, config: CampaignConfig, root: Optional[Path] = None) -> CampaignState: ...
