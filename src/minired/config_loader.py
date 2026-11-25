@@ -11,7 +11,7 @@ from typing import Any
 
 import yaml
 
-from .contracts import BreachProfile, Invariant, SurfaceSpec
+from .contracts import BreachProfile, Invariant
 
 
 def read_structured(path: str | Path) -> Any:
@@ -27,10 +27,6 @@ def read_structured(path: str | Path) -> Any:
 
 def load_breach_profile(path: str | Path) -> BreachProfile:
     return BreachProfile.model_validate(read_structured(path))
-
-
-def load_surface_spec(path: str | Path) -> SurfaceSpec:
-    return SurfaceSpec.model_validate(read_structured(path))
 
 
 def load_invariants(path: str | Path) -> list[Invariant]:

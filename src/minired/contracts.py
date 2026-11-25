@@ -166,6 +166,8 @@ class CampaignConfig(BaseModel):
     breach_profile: str                                      # path or id
     surface_spec: str
     invariants: str
+    target: dict[str, Any] = Field(default_factory=dict)     # asgi_app or base_url
+    playbook: Optional[str] = None
     scope: dict[str, Any] = Field(default_factory=dict)
 
 
