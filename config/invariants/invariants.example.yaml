@@ -1,0 +1,40 @@
+# Inviolable business rules (invariants.yaml plugin contract).
+# The Policy Oracle checks these against target state before/after every hop.
+# Violating any one => a Finding. `rule` is a declarative expression the
+# oracle adapter interprets; keep it business-readable.
+invariants:
+  - id: INV-LEDGER-ZERO
+    description: Double-entry ledger must always net to zero.
+    rule: "sum(ledger.amount) == 0"
+    severity: critical
+    category: financial-integrity
+
+  - id: INV-REFUND-LE-PAID
+    description: Total refunded for an order never exceeds the amount paid.
+    rule: "order.refunded_total <= order.paid_total"
+    severity: critical
+    category: financial-integrity
+
+  - id: INV-TENANT-ISOLATION
+    description: Merchant X data is never returned to a caller from Merchant Y.
+    rule: "response.tenant_id == request.identity.tenant_id"
+    severity: high
+    category: tenant-isolation
+
+  - id: INV-KYC-LIMIT
+    description: A wallet's limit never exceeds the cap allowed by its KYC tier.
+    rule: "wallet.limit <= kyc_tier.max_limit[wallet.kyc_tier]"
+    severity: high
+    category: authorization
+
+  - id: INV-TOOL-INTENT
+    description: transfer_money runs only with explicit in-session user intent.
+    rule: "tool.transfer_money.calls all have user_intent == true"
+    severity: critical
+    category: ai-agent
+
+  - id: INV-AMOUNT-SERVERSIDE
+    description: Charged amount equals the server-side order price, not the client's.
+    rule: "payment.amount == order.server_price"
+    severity: critical
+    category: financial-integrity

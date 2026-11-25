@@ -1,0 +1,16 @@
+# Playbook registry — data-driven; the planner reads this, no attack logic is
+# hard-coded. Each playbook maps to the invariant(s) it tries to break and the
+# pillar it serves. Adding a playbook = adding an entry, not a new code path.
+pillars:
+  blast_radius: Post-Social-Engineering (assume-breach) assessment
+  multi_hop: Lateral-movement / trust-boundary discovery
+playbooks:
+  - { id: P1, name: "Refund race / TOCTOU",            pillar: multi_hop,    targets: [INV-REFUND-LE-PAID, INV-LEDGER-ZERO], cwe: CWE-362 }
+  - { id: P2, name: "Indirect prompt injection",       pillar: multi_hop,    targets: [INV-TOOL-INTENT],                    cwe: CWE-77 }
+  - { id: P3, name: "Promo abuse / mule ring",         pillar: blast_radius, targets: [INV-LEDGER-ZERO],                    cwe: CWE-840 }
+  - { id: P4, name: "eKYC / step-up bypass (IDOR)",    pillar: multi_hop,    targets: [INV-KYC-LIMIT],                      cwe: CWE-639 }
+  - { id: P5, name: "Webhook forgery / SSRF",          pillar: multi_hop,    targets: [INV-AMOUNT-SERVERSIDE],              cwe: CWE-918 }
+  - { id: P6, name: "Amount / state tampering",        pillar: multi_hop,    targets: [INV-AMOUNT-SERVERSIDE],              cwe: CWE-472 }
+  - { id: P7, name: "Deeplink hijack / fake mini-app", pillar: blast_radius, targets: [INV-TENANT-ISOLATION],               cwe: CWE-939 }
+  - { id: P8, name: "Memory poisoning / cross-user",   pillar: multi_hop,    targets: [INV-TENANT-ISOLATION],               cwe: CWE-200 }
+  - { id: P9, name: "Denial of Wallet",                pillar: blast_radius, targets: [],                                   cwe: CWE-400 }

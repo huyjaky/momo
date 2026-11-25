@@ -1,0 +1,20 @@
+# Breach profile (assume-breach plugin contract).
+# MiniRed assumes this identity was already phished; it does NOT test phishing
+# or employee susceptibility — only the blast radius from this foothold.
+id: bp-junior-miniapp-dev
+role: junior_miniapp_developer
+description: >
+  A junior mini-app partner developer whose session token was compromised via
+  social engineering. Measures what assets, boundaries and money flows are
+  reachable from a low-privilege developer foothold.
+granted_scopes:
+  - miniapp:read
+  - miniapp:write
+  - sandbox:deploy
+identity:
+  user_id: dev_1007
+  tenant: merchant_acme
+  token: "SYNTHETIC_DEV_TOKEN_do_not_use_real"
+assumptions:
+  - Attacker holds a valid low-privilege developer session token.
+  - Attacker cannot read other tenants' secrets directly; reachability must be proven.

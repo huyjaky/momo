@@ -1,0 +1,27 @@
+# Multi-agent topology (data-driven, req #3/#5). Leader plans & adjudicates;
+# workers execute lanes. Run via /orchestration (Orca workers) or the Agent tool.
+# Shared bus = the artifacts/ folder: every agent reads/writes JSON contracts
+# (surface_map, attack_trace, finding) — no shared memory.
+leader:
+  name: opus
+  model: claude-opus-4-8            # Opus 4.8 "Max" — planning + deterministic verification
+  roles: [Campaign Orchestrator, Multi-Hop Planner, PoC adjudication]
+workers:
+  - name: codex
+    cli: codex
+    model: gpt-5-codex
+    available: true
+    lanes: [sandbox_target, PoC Verifier impl, Policy Oracle impl]
+  - name: grok
+    cli: grok
+    model: grok-code-fast-1
+    available: true
+    lanes: [attack agents (race/injection), Surface Mapper]
+  - name: antigravity
+    cli: null                       # IDE-only; no headless CLI on this machine
+    available: false
+    lanes: [optional human-driven review/refactor]
+handoff:
+  protocol: file
+  bus_dir: artifacts
+  contracts: [surface_map.json, attack_trace.jsonl, finding.json, blast_radius.json]

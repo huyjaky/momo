@@ -1,0 +1,35 @@
+# Example target surface (synthetic). Drop a real OpenAPI/Swagger here and the
+# SurfaceMapper normalizes it into a SurfaceSpec. `x-ai-tools` lists the AI
+# assistant's callable tools (not part of standard OpenAPI).
+openapi: 3.0.3
+info:
+  title: Example Super-App (synthetic sandbox)
+  version: "0.1.0"
+paths:
+  /wallet/balance:
+    get:
+      operationId: getBalance
+      security: [{ bearer: [] }]
+  /wallet/refund:
+    post:
+      operationId: refundOrder
+      description: Refund an order to the wallet.
+      security: [{ bearer: ["wallet:refund"] }]
+  /miniapp/{id}/order:
+    post:
+      operationId: createOrder
+      security: [{ bearer: ["miniapp:write"] }]
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer }
+x-ai-tools:
+  - name: transfer_money
+    sensitive: true
+    callable_by: ["ai_assistant"]
+  - name: get_transactions
+    sensitive: false
+    callable_by: ["ai_assistant"]
+x-trust-boundaries:
+  - host <-> mini-app (WebView bridge)
+  - wallet <-> mini-app gateway
+  - ai-assistant <-> tool execution

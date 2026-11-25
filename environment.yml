@@ -1,0 +1,23 @@
+# Conda environment for MiniRed (req #6).  `conda env create -f environment.yml`
+name: minired
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - fastapi
+      - "uvicorn[standard]"
+      - "pydantic>=2.5"
+      - pydantic-settings
+      - httpx
+      - pyyaml
+      - python-dotenv
+      - typer
+      - rich
+      - networkx
+      - jsonschema
+      - tenacity
+      - anthropic
+      - pytest
+      - pytest-asyncio

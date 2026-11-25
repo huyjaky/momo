@@ -1,0 +1,34 @@
+[project]
+name = "minired"
+version = "1.2.0"
+description = "Scenario-agnostic AI red-team platform (MiniRed)."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "pydantic>=2.5",
+    "pydantic-settings",
+    "httpx",
+    "pyyaml",
+    "python-dotenv",
+    "typer",
+    "rich",
+    "networkx",
+    "jsonschema",
+    "tenacity",
+    "anthropic",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "pytest-asyncio"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
