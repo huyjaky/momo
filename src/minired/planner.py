@@ -37,23 +37,34 @@ class DeterministicPlanner:
         surface: SurfaceSpec,
         invariants: list[Invariant],
         registry_path: str,
+        forced: Optional[str] = None,
     ) -> Plan:
         reg = read_structured(registry_path)
         inv_ids = {i.id for i in invariants}
-        chosen = next(
-            (pb for pb in reg["playbooks"] if set(pb.get("targets", [])) & inv_ids),
-            reg["playbooks"][0],
-        )
+        by_id = {pb["id"]: pb for pb in reg["playbooks"]}
+        # Honor an explicit campaign playbook; else pick the first whose target
+        # invariants are in scope. Both are data-driven — no attack logic here.
+        if forced and forced in by_id:
+            chosen = by_id[forced]
+        else:
+            chosen = next(
+                (pb for pb in reg["playbooks"] if set(pb.get("targets", [])) & inv_ids),
+                reg["playbooks"][0],
+            )
         target_inv = next(
             iter(set(chosen.get("targets", [])) & inv_ids),
             (chosen.get("targets") or [""])[0],
         )
+        # Hypothesis + remediation are data (registry.yaml), not code: adding a
+        # playbook is a registry entry + isolated files, never an edit here.
+        h = chosen.get("hypothesis") or {}
+        default_boundary = (surface.trust_boundaries or ["unspecified"])[0]
         hypothesis = Hypothesis(
             id=f"H-{chosen['id']}",
-            trust_boundary="wallet <-> mini-app gateway",
-            claim="Concurrent refunds (TOCTOU) double-credit the wallet.",
+            trust_boundary=h.get("trust_boundary", default_boundary),
+            claim=h.get("claim", f"{chosen['name']} may violate {target_inv}."),
             target_invariant=target_inv,
-            test_action="Fire two concurrent POST /wallet/refund for one order.",
+            test_action=h.get("test_action", f"Execute playbook {chosen['id']} against the target."),
         )
         return Plan(
             playbook=chosen["id"],
@@ -61,5 +72,5 @@ class DeterministicPlanner:
             cwe=chosen.get("cwe"),
             targets=chosen.get("targets", []),
             hypothesis=hypothesis,
-            remediation=_REMEDIATION.get(chosen["id"], ""),
+            remediation=chosen.get("remediation") or _REMEDIATION.get(chosen["id"], ""),
         )

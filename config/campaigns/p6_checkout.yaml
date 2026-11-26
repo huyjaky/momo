@@ -1,0 +1,12 @@
+# P6 amount / state-tampering campaign. Run with:
+#   python -m minired.cli run config/campaigns/p6_checkout.yaml
+name: p6-amount-tamper
+target:
+  asgi_app: "sandbox_target.app.main:app"   # in-process ASGI — no server needed
+  base_url: http://127.0.0.1:8000           # used only if asgi_app is removed
+breach_profile: config/breach_profiles/junior_miniapp_dev.example.yaml
+surface_spec: config/surface_specs/example.superapp.openapi.yaml
+invariants: config/invariants/invariants.example.yaml
+playbook: P6
+scope:
+  hosts: [test, 127.0.0.1, localhost]

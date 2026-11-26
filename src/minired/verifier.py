@@ -12,6 +12,11 @@ class PoCVerifier:
     def verify(self, path: AttackPath, verdicts: list[PolicyVerdict], plan: Plan) -> Finding:
         broken = [v for v in verdicts if v.violated]
         confirmed = bool(broken)
+        # Attribute to a violated invariant the plan actually targeted (hardens against
+        # two checks firing); fall back to the first violated in invariants-file order.
+        chosen = next((v for v in broken if v.invariant_id in plan.targets), None) or (
+            broken[0] if broken else None
+        )
         return Finding(
             id=f"F-{plan.playbook}-{path.id}",
             title=plan.title,
@@ -19,7 +24,7 @@ class PoCVerifier:
             severity=Severity.CRITICAL if confirmed else Severity.INFO,
             verdict=Verdict.CONFIRMED if confirmed else Verdict.FAILED,
             cwe=plan.cwe,
-            invariant_violated=broken[0].invariant_id if broken else None,
+            invariant_violated=chosen.invariant_id if chosen else None,
             attack_path_id=path.id,
             poc_curl=[to_curl(h) for h in path.hops],
             evidence={"verdicts": [v.model_dump() for v in verdicts]},

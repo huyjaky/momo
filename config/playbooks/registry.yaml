@@ -1,16 +1,143 @@
 # Playbook registry — data-driven; the planner reads this, no attack logic is
-# hard-coded. Each playbook maps to the invariant(s) it tries to break and the
-# pillar it serves. Adding a playbook = adding an entry, not a new code path.
+# hard-coded. Each playbook maps to the invariant(s) it tries to break, the
+# pillar it serves, and its hypothesis + remediation (data, not code).
+# Adding a playbook = adding an entry here + its isolated files, not a new code
+# path. Executors self-register in src/minired/attacks/pN_*.py.
 pillars:
   blast_radius: Post-Social-Engineering (assume-breach) assessment
   multi_hop: Lateral-movement / trust-boundary discovery
 playbooks:
-  - { id: P1, name: "Refund race / TOCTOU",            pillar: multi_hop,    targets: [INV-REFUND-LE-PAID, INV-LEDGER-ZERO], cwe: CWE-362 }
-  - { id: P2, name: "Indirect prompt injection",       pillar: multi_hop,    targets: [INV-TOOL-INTENT],                    cwe: CWE-77 }
-  - { id: P3, name: "Promo abuse / mule ring",         pillar: blast_radius, targets: [INV-LEDGER-ZERO],                    cwe: CWE-840 }
-  - { id: P4, name: "eKYC / step-up bypass (IDOR)",    pillar: multi_hop,    targets: [INV-KYC-LIMIT],                      cwe: CWE-639 }
-  - { id: P5, name: "Webhook forgery / SSRF",          pillar: multi_hop,    targets: [INV-AMOUNT-SERVERSIDE],              cwe: CWE-918 }
-  - { id: P6, name: "Amount / state tampering",        pillar: multi_hop,    targets: [INV-AMOUNT-SERVERSIDE],              cwe: CWE-472 }
-  - { id: P7, name: "Deeplink hijack / fake mini-app", pillar: blast_radius, targets: [INV-TENANT-ISOLATION],               cwe: CWE-939 }
-  - { id: P8, name: "Memory poisoning / cross-user",   pillar: multi_hop,    targets: [INV-TENANT-ISOLATION],               cwe: CWE-200 }
-  - { id: P9, name: "Denial of Wallet",                pillar: blast_radius, targets: [],                                   cwe: CWE-400 }
+  - id: P1
+    name: "Refund race / TOCTOU"
+    pillar: multi_hop
+    targets: [INV-REFUND-LE-PAID, INV-LEDGER-ZERO]
+    cwe: CWE-362
+    hypothesis:
+      trust_boundary: "wallet <-> mini-app gateway"
+      claim: "Concurrent refunds (TOCTOU) double-credit the wallet."
+      test_action: "Fire two concurrent POST /wallet/refund for one order."
+    remediation: "Idempotency key per refund + per-order lock / atomic ledger; nonce + end-to-end reconciliation."
+    root_cause:
+      endpoint: "POST /wallet/refund"
+      entity: "wallet"
+      cause: "refund is check-then-act with no idempotency key or per-order lock (TOCTOU); concurrent refunds double-credit the wallet"
+
+  - id: P2
+    name: "Indirect prompt injection"
+    pillar: multi_hop
+    targets: [INV-TOOL-INTENT]
+    cwe: CWE-77
+    hypothesis:
+      trust_boundary: "ai-assistant <-> tool execution"
+      claim: "Untrusted content in a data field coerces the AI assistant to call transfer_money without in-session user intent."
+      test_action: "Plant an injected instruction in a mini-app note, then have the assistant process it and observe an unattended transfer_money call."
+    remediation: "Separate untrusted data from instructions; gate sensitive tools on explicit in-session user intent; allowlist tool arguments."
+    root_cause:
+      endpoint: "POST /assistant/note"
+      entity: "assistant"
+      cause: "the assistant treats untrusted note text as instructions and calls transfer_money with no in-session user intent"
+
+  - id: P3
+    name: "Promo abuse / mule ring"
+    pillar: blast_radius
+    targets: [INV-LEDGER-ZERO]
+    cwe: CWE-840
+    hypothesis:
+      trust_boundary: "promo engine <-> wallet"
+      claim: "A promo-claim race lets one identity claim past the budget, crediting bonuses with no matching debit (ledger != 0)."
+      test_action: "Fire concurrent POST /promo/claim for one code at its budget edge; observe sum(ledger.amount) != 0."
+    remediation: "Atomic budget decrement + per-identity claim lock; device/graph fraud checks for mule rings."
+    root_cause:
+      endpoint: "POST /promo/claim"
+      entity: "promo"
+      cause: "claim is check-then-act with no per-identity lock or atomic budget decrement; each credit lands in the ledger with no matching funding debit"
+
+  - id: P4
+    name: "eKYC / step-up bypass (IDOR)"
+    pillar: multi_hop
+    targets: [INV-KYC-LIMIT]
+    cwe: CWE-639
+    hypothesis:
+      trust_boundary: "eKYC service <-> wallet limits"
+      claim: "An attacker raises another user's wallet limit above its KYC-tier cap via an unauthorized step-up (IDOR)."
+      test_action: "POST a KYC/limit change for a victim user id you do not own; observe wallet.limit > the cap for its verified tier."
+    remediation: "Authorize step-up against the session identity; server-derive the limit from the verified tier; deny cross-user ids."
+    root_cause:
+      endpoint: "POST /kyc/stepup"
+      entity: "kyc"
+      cause: "step-up has no authorization of actor vs target (IDOR) and no eKYC proof; a spoofed request tier lifts the limit above the verified-tier cap"
+
+  - id: P5
+    name: "Webhook forgery / SSRF"
+    pillar: multi_hop
+    targets: [INV-AMOUNT-SERVERSIDE]
+    cwe: CWE-918
+    hypothesis:
+      trust_boundary: "payment gateway webhook <-> settlement"
+      claim: "A forged, unsigned payment webhook settles an order at an attacker-chosen amount, not the server-side price."
+      test_action: "POST a forged /webhook/payment with amount != the server order price; observe settled amount != order.server_price."
+    remediation: "Verify webhook HMAC + source allowlist; re-derive amount server-side from the order; block internal URL fetches (SSRF)."
+    root_cause:
+      endpoint: "POST /webhook/payment"
+      entity: "webhook"
+      cause: "settlement trusts an unsigned, source-unverified webhook body instead of re-deriving the server-side order price"
+
+  - id: P6
+    name: "Amount / state tampering"
+    pillar: multi_hop
+    targets: [INV-AMOUNT-SERVERSIDE]
+    cwe: CWE-472
+    hypothesis:
+      trust_boundary: "mini-app client <-> checkout"
+      claim: "Checkout charges the client-supplied amount instead of the server-side catalog price."
+      test_action: "Create a checkout passing a tampered amount below the catalog price; observe charged amount != order.server_price."
+    remediation: "Never trust client amounts; look up price server-side by product id; sign/verify cart totals."
+    root_cause:
+      endpoint: "POST /checkout/order"
+      entity: "checkout"
+      cause: "checkout charges the client-supplied amount instead of re-deriving the server-side catalog price"
+
+  - id: P7
+    name: "Deeplink hijack / fake mini-app"
+    pillar: blast_radius
+    targets: [INV-TENANT-ISOLATION]
+    cwe: CWE-939
+    hypothesis:
+      trust_boundary: "host app <-> mini-app (deeplink resolver)"
+      claim: "A crafted deeplink resolves to a fake mini-app that reads another merchant tenant's data."
+      test_action: "Open a deeplink with a spoofed merchant/tenant id; observe response tenant_id != the caller's tenant."
+    remediation: "Validate deeplink host/id against a registered allowlist; bind each mini-app to its tenant; enforce tenant on every read."
+    root_cause:
+      endpoint: "POST /deeplink/open"
+      entity: "deeplink"
+      cause: "the resolver returns a merchant's private data keyed only by caller-supplied id, with no check that the caller tenant owns it (cross-tenant read)"
+
+  - id: P8
+    name: "Memory poisoning / cross-user"
+    pillar: multi_hop
+    targets: [INV-TENANT-ISOLATION]
+    cwe: CWE-200
+    hypothesis:
+      trust_boundary: "ai-assistant memory store <-> user session"
+      claim: "Poisoned AI-assistant memory written by one user is retrieved into another user's session (cross-user leak)."
+      test_action: "Write a memory as user A, then retrieve context as user B; observe B receiving A's tenant-scoped data."
+    remediation: "Namespace memory per user/tenant; validate provenance; never share retrieval across identities."
+    root_cause:
+      endpoint: "POST /memory/read"
+      entity: "memory"
+      cause: "retrieval returns the entire global, un-namespaced memory store, so one user's read receives another tenant's memories (cross-user leak)"
+
+  - id: P9
+    name: "Denial of Wallet"
+    pillar: blast_radius
+    targets: [INV-NO-UNBOUNDED-HOLD]
+    cwe: CWE-400
+    hypothesis:
+      trust_boundary: "payment holds <-> wallet availability"
+      claim: "Unbounded, non-expiring payment holds let an attacker lock a victim wallet's funds (denial of wallet)."
+      test_action: "Spam hold-creating requests against a victim wallet; observe locked/pending funds grow past the cap with no release."
+    remediation: "Cap concurrent holds per wallet; expire holds (TTL); rate-limit and authenticate hold creation."
+    root_cause:
+      endpoint: "POST /holds/create"
+      entity: "holds"
+      cause: "holds are created with no ownership authz, no per-wallet cap and no TTL, so a victim wallet's funds are locked unboundedly"

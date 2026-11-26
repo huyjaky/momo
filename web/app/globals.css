@@ -1,0 +1,126 @@
+@import "tailwindcss";
+
+/* ───────────────────────────────────────────────────────────────────────────
+   MiniRed — purple-team console. Dark-mode-first, one locked theme.
+   Violet is the committed shell (red attack + blue defense, fused). The signal
+   palette does real jobs only: red=still-broken, amber=needs-fix, green=fixed,
+   slate=neutral. Neutrals are tinted from the violet hue, never flat grey.
+   ─────────────────────────────────────────────────────────────────────────── */
+@theme {
+  /* grounds — violet-tinted ink, never pure black */
+  --color-ink-950: #0d0a15;
+  --color-ink-900: #130f1e;
+  --color-ink-850: #191327;
+  --color-ink-800: #211a33;
+  --color-ink-700: #2b2342;
+
+  /* hairlines */
+  --color-line: #271f3a;
+  --color-line-2: #382e52;
+
+  /* foreground, tinted from the violet hue */
+  --color-fg: #ece9f6;
+  --color-fg-muted: #a8a1be;
+  --color-fg-dim: #7c7496;
+
+  /* violet accent — the committed shell */
+  --color-iris-300: #cabdfb;
+  --color-iris-400: #ab98f8;
+  --color-iris-500: #8b73f0;
+  --color-iris-600: #6f55d8;
+  --color-iris-700: #563fb4;
+
+  /* signal palette */
+  --color-sig-red: #f25563;
+  --color-sig-amber: #e3a53c;
+  --color-sig-green: #37d08f;
+  --color-sig-slate: #8d96ad;
+  --color-sig-orange: #ef8b53;
+
+  /* chart series, harmonized + accessible on dark */
+  --color-series-1: #8b73f0;
+  --color-series-2: #37d08f;
+  --color-series-3: #e3a53c;
+  --color-series-4: #f25563;
+  --color-series-5: #49b4d6;
+
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, "SFMono-Regular", monospace;
+}
+
+@layer base {
+  :root { color-scheme: dark; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    background:
+      radial-gradient(1200px 620px at 14% -8%, color-mix(in oklab, var(--color-iris-700) 22%, transparent), transparent 60%),
+      var(--color-ink-950);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv05", "ss01";
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* numerals in data read as a column, not ransom type */
+  .tnum { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
+
+  ::selection { background: color-mix(in oklab, var(--color-iris-500) 38%, transparent); color: #fff; }
+  ::placeholder { color: var(--color-fg-dim); }
+
+  :focus-visible {
+    outline: 2px solid var(--color-iris-400);
+    outline-offset: 2px;
+    border-radius: 3px;
+  }
+
+  /* browser surfaces, themed from the palette */
+  * { scrollbar-width: thin; scrollbar-color: var(--color-line-2) transparent; }
+  *::-webkit-scrollbar { width: 10px; height: 10px; }
+  *::-webkit-scrollbar-thumb {
+    background: var(--color-line-2);
+    border: 2px solid transparent;
+    background-clip: content-box;
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover { background: var(--color-iris-700); background-clip: content-box; }
+
+  a { color: inherit; }
+}
+
+@layer components {
+  /* one undivided panel; 1px hairline, no nested cards */
+  .panel {
+    background: color-mix(in oklab, var(--color-ink-900) 86%, transparent);
+    border: 1px solid var(--color-line);
+    border-radius: 12px;
+  }
+  .hair { border-color: var(--color-line); }
+}
+
+/* ── signature move: split-flap. A status badge steps (not fades) on change.
+   The parent remounts the badge via key, replaying this once. ── */
+@keyframes flap {
+  0%   { transform: perspective(360px) rotateX(-88deg); opacity: 0; }
+  55%  { transform: perspective(360px) rotateX(9deg);  opacity: 1; }
+  78%  { transform: perspective(360px) rotateX(-5deg); }
+  100% { transform: perspective(360px) rotateX(0deg); }
+}
+.flap { animation: flap 190ms steps(2, end) both; transform-origin: center top; backface-visibility: hidden; }
+
+@keyframes feedin {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.feedin { animation: feedin 160ms ease-out both; }
+
+@keyframes livepulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.livedot { animation: livepulse 1.8s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .flap, .feedin, .livedot { animation: none !important; }
+}

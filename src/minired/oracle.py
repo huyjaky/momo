@@ -1,51 +1,30 @@
-"""Policy Oracle — evaluates invariants against observed target state.
+"""Policy Oracle — thin dispatcher over the plugin-registered CHECKS.
 
-shortcut: concrete checks keyed by invariant id (enough for the MVP campaign).
-A general evaluator over Invariant.rule is the upgrade; keep this the single
-place that maps an invariant to its check.
+Each invariant's check lives with its playbook (self-registered in
+``attacks``); the oracle just routes invariant id -> check. oracle imports
+attacks; attacks must NOT import oracle (no cycle).
 """
 from __future__ import annotations
 
-from typing import Callable
+import logging
 
+from .attacks import CHECKS
 from .contracts import Invariant, PolicyVerdict
 
-
-def _check_refund_le_paid(inv_id: str, before: dict, after: dict) -> PolicyVerdict:
-    bad = {
-        oid: o
-        for oid, o in after.get("orders", {}).items()
-        if o["refunded_total"] > o["paid"]
-    }
-    return PolicyVerdict(
-        invariant_id=inv_id,
-        violated=bool(bad),
-        evidence={
-            "offending_orders": bad,
-            "wallet_before": before.get("wallet"),
-            "wallet_after": after.get("wallet"),
-        },
-    )
-
-
-def _check_ledger_zero(inv_id: str, before: dict, after: dict) -> PolicyVerdict:
-    s = sum(e["amount"] for e in after.get("ledger", []))
-    return PolicyVerdict(invariant_id=inv_id, violated=(s != 0), evidence={"ledger_sum": s})
-
-
-_CHECKS: dict[str, Callable[..., PolicyVerdict]] = {
-    "INV-REFUND-LE-PAID": _check_refund_le_paid,
-    "INV-LEDGER-ZERO": _check_ledger_zero,
-}
+log = logging.getLogger(__name__)
 
 
 class PolicyOracle:
-    def evaluate(
-        self, invariants: list[Invariant], before: dict, after: dict
-    ) -> list[PolicyVerdict]:
+    def evaluate(self, invariants: list[Invariant], before: dict, after: dict) -> list[PolicyVerdict]:
         out: list[PolicyVerdict] = []
         for inv in invariants:
-            fn = _CHECKS.get(inv.id)
-            if fn:
-                out.append(fn(inv.id, before, after))
+            for fn in CHECKS.get(inv.id, []):
+                try:
+                    out.append(fn(inv.id, before, after))
+                except Exception as exc:  # isolate a bad check — but never swallow it silently
+                    log.warning("check for %s crashed: %r", inv.id, exc)
+                    out.append(PolicyVerdict(
+                        invariant_id=inv.id, violated=False,
+                        evidence={"error": repr(exc)}, errored=True,
+                    ))
         return out

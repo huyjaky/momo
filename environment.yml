@@ -19,5 +19,6 @@ dependencies:
       - jsonschema
       - tenacity
       - anthropic
+      - openai
       - pytest
       - pytest-asyncio

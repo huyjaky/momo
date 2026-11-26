@@ -130,6 +130,7 @@ class PolicyVerdict(BaseModel):
     invariant_id: str
     violated: bool
     evidence: dict[str, Any] = Field(default_factory=dict)   # before/after state
+    errored: bool = False                                    # check crashed (violated stays False)
 
 
 class Finding(BaseModel):

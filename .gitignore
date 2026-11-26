@@ -1,12 +1,23 @@
 # Secrets & local state — never commit.
 .env
+.env.local
+.env*.local
 artifacts/
+
+# Node / Next.js (web/)
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Design-process scaffolding (regenerable)
+.impeccable/
 
 # Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
+.ruff_cache/
 .venv/
 build/
 dist/

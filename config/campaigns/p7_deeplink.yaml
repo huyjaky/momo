@@ -1,0 +1,12 @@
+# A campaign ties the three plugin contracts to a target. Run with:
+#   python -m minired.cli run config/campaigns/p7_deeplink.yaml
+name: p7-deeplink-hijack
+target:
+  asgi_app: "sandbox_target.app.main:app"   # in-process ASGI — no server needed
+  base_url: http://127.0.0.1:8000           # used only if asgi_app is removed
+breach_profile: config/breach_profiles/junior_miniapp_dev.example.yaml
+surface_spec: config/surface_specs/example.superapp.openapi.yaml
+invariants: config/invariants/invariants.example.yaml
+playbook: P7
+scope:
+  hosts: [test, 127.0.0.1, localhost]

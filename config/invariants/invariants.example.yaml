@@ -38,3 +38,9 @@ invariants:
     rule: "payment.amount == order.server_price"
     severity: critical
     category: financial-integrity
+
+  - id: INV-NO-UNBOUNDED-HOLD
+    description: Payment holds per wallet stay within the cap and release; funds are never locked unboundedly.
+    rule: "wallet.held <= holds.max_per_wallet and all(holds have ttl)"
+    severity: high
+    category: availability

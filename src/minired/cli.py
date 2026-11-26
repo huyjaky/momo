@@ -32,5 +32,51 @@ def run(campaign: str, root: str = "."):
         raise typer.Exit(code=1)
 
 
+@app.command()
+def dashboard(
+    port: int = typer.Option(8050, envvar="MINIRED_DASHBOARD_PORT", help="Port to serve on."),
+):
+    """Launch the campaign dashboard web UI (http://127.0.0.1:PORT)."""
+    import uvicorn  # heavy deps imported here so `run` stays light
+
+    from dashboard.app import app as dash_app
+
+    typer.echo(f"MiniRed dashboard -> http://127.0.0.1:{port}")
+    uvicorn.run(dash_app, host="127.0.0.1", port=port)
+
+
+sentinel_app = typer.Typer(help="Closed purple-team loop: detect -> exploit -> raise -> retest.")
+app.add_typer(sentinel_app, name="sentinel")
+
+
+@sentinel_app.command("run")
+def sentinel_run(playbook: str, root: str = "."):
+    """Detect + exploit + raise one case (e.g. P6); print the loop status + finding id."""
+    import asyncio  # heavy deps imported here so `run` stays light
+
+    from .sentinel import Sentinel
+
+    finding = asyncio.run(Sentinel(root=root).run_case(playbook))
+    typer.echo(
+        f"[{finding.status}] {finding.playbook} invariant={finding.invariant} "
+        f"id={finding.id}  (exploit={finding.exploit_trace.get('method_used', '-')})"
+    )
+    typer.echo(f"remediation: {finding.remediation}")
+
+
+@sentinel_app.command("retest")
+def sentinel_retest(finding_id: str, root: str = "."):
+    """Re-run the deterministic playbook + oracle on the CURRENT code; print PASS / NOT-FIXED."""
+    import asyncio
+
+    from .sentinel import RETEST_PASS, Sentinel
+
+    sent = Sentinel(root=root)
+    finding = sent.load(finding_id)
+    status = asyncio.run(sent.retest(finding))
+    label = "PASS (fixed)" if status == RETEST_PASS else "NOT-FIXED (chua)"
+    typer.echo(f"[{status}] {label}  {finding.playbook} {finding.invariant}")
+
+
 if __name__ == "__main__":
     app()

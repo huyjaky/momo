@@ -44,6 +44,7 @@ class CampaignOrchestrator:
         plan = DeterministicPlanner().plan(
             compromised, surface, invariants,
             str(root / "config" / "playbooks" / "registry.yaml"),
+            forced=config.playbook,
         )
         if plan.playbook not in ATTACKS:
             raise NotImplementedError(
@@ -60,7 +61,9 @@ class CampaignOrchestrator:
         transport = httpx.ASGITransport(app=app) if app is not None else None
         async with httpx.AsyncClient(base_url=base_url, transport=transport, timeout=10) as client:
             proxy = SafetyProxy(client, redteam_id, scope_hosts, s.redteam_id_header,
-                                max_concurrent=s.max_concurrent_requests)
+                                max_concurrent=s.max_concurrent_requests,
+                                max_rps=s.max_rps, kill_5xx_pct=s.kill_5xx_pct,
+                                kill_latency_pct=s.kill_latency_pct)
             try:
                 path, before, after = await ATTACKS[plan.playbook](proxy)
             except Exception as exc:
