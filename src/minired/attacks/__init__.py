@@ -10,7 +10,7 @@ import importlib
 import pkgutil
 import warnings
 
-from ._registry import ATTACKS, CHECKS, register_attack, register_check
+from ._registry import ATTACKS, CHECKS, IMPACTS, register_attack, register_check, register_impact
 
 for _m in pkgutil.iter_modules(__path__):
     if _m.name.startswith("p") and not _m.name.startswith("_"):
@@ -19,4 +19,4 @@ for _m in pkgutil.iter_modules(__path__):
         except Exception as exc:  # a broken/in-progress playbook must not break the engine
             warnings.warn(f"minired: skipped playbook module {_m.name!r}: {exc}")
 
-__all__ = ["ATTACKS", "CHECKS", "register_attack", "register_check"]
+__all__ = ["ATTACKS", "CHECKS", "IMPACTS", "register_attack", "register_check", "register_impact"]

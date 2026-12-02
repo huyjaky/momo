@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import asyncio
 
-from ..contracts import AttackPath
+from ..contracts import AttackPath, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack
+from ._registry import register_attack, register_impact
 
 BURST = 4   # concurrent claims by one identity — enough to beat the guard window
 
@@ -44,3 +44,23 @@ async def run_promo_abuse(proxy: SafetyProxy) -> tuple[AttackPath, dict, dict]:
         boundaries_crossed=["promo engine <-> wallet"],
     )
     return path, before, after
+
+
+@register_impact("INV-LEDGER-ZERO")
+def _impact_unfunded_promo(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Promo credits booked with no funding debit: money created from nothing.
+    credits = [e for e in (state.get("ledger") or []) if str(e.get("entry", "")).startswith("promo:")]
+    funded = {str(e.get("entry", "")).replace("promo_fund:", "promo:", 1)
+              for e in (state.get("ledger") or []) if str(e.get("entry", "")).startswith("promo_fund:")}
+    out = []
+    for i, e in enumerate(credits):
+        if e.get("entry") in funded:
+            continue
+        _, code, user = (str(e.get("entry")).split(":", 2) + ["", ""])[:3]
+        out.append(ImpactItem(
+            kind=ImpactKind.FINANCIAL_LOSS, amount_vnd=int(e.get("amount", 0)),
+            asset_key=f"promo_credit:{i}:{code}:{user}", invariant_id=inv_id,
+            entities={"users": [user]},
+            detail=f"promo {code} credit with no matching funding debit",
+        ))
+    return out

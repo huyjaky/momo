@@ -21,6 +21,7 @@ from .contracts import (
     CampaignConfig,
     CampaignState,
     CompromisedState,
+    FinancialImpact,
     Finding,
     Hypothesis,
     Invariant,
@@ -108,7 +109,12 @@ class PoCVerifier(Protocol):
     """Deterministic adjudication -> Finding with reproducible cURL."""
 
     def verify(
-        self, path: AttackPath, verdicts: list[PolicyVerdict], plan: Plan
+        self,
+        path: AttackPath,
+        verdicts: list[PolicyVerdict],
+        plan: Plan,
+        impact: Optional[FinancialImpact] = None,
+        invariants: Optional[list[Invariant]] = None,
     ) -> Finding: ...
 
 

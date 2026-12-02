@@ -4,12 +4,14 @@ Self-contained (inline template, no build step). Campaigns are discovered from
 ``config/campaigns/*.yaml`` and executed through the real engine
 (:class:`minired.orchestrator.CampaignOrchestrator`) — findings are never faked.
 
-``/api/run`` is deliberately a *sync* endpoint: Starlette offloads it to a
-threadpool, so the orchestrator's internal ``asyncio.run()`` gets its own loop
-and never clashes with the server's event loop.
+Every endpoint that drives the in-process sandbox (campaign run, Sentinel run/retest,
+what-if) holds ``_RUN_LOCK``: the sandbox state and its security controls are
+process-global, so two concurrent runs (e.g. several judges clicking at once) would
+otherwise overwrite each other's state mid-attack. Runs are serialized instead.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from typing import Any
@@ -24,12 +26,16 @@ from minired.config_loader import read_structured
 from minired.contracts import CampaignConfig
 from minired.orchestrator import CampaignOrchestrator
 from minired.sentinel import Sentinel
+from minired.whatif import what_if
 from sandbox_target.app.events import BUS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CAMPAIGN_DIR = REPO_ROOT / "config" / "campaigns"
 
 app = FastAPI(title="MiniRed Dashboard", version="1.0.0")
+
+# One run at a time against the shared in-process sandbox (see module docstring).
+_RUN_LOCK = asyncio.Lock()
 
 # CORS so the Next.js frontend (web/) can call this API cross-origin in dev.
 # Defaults to the Next dev server; override with MINIRED_CORS_ORIGINS (comma-separated, or "*").
@@ -74,7 +80,7 @@ def api_campaigns() -> list[dict[str, Any]]:
 
 
 @app.post("/api/run")
-def api_run(body: RunIn) -> dict[str, Any]:
+async def api_run(body: RunIn) -> dict[str, Any]:
     """Run one campaign through the engine and return its CampaignState."""
     # Trust boundary: only run a file we actually discovered (blocks traversal).
     requested = (REPO_ROOT / body.campaign).resolve()
@@ -82,7 +88,8 @@ def api_run(body: RunIn) -> dict[str, Any]:
         raise HTTPException(400, f"unknown campaign: {body.campaign}")
     cfg = CampaignConfig.model_validate(read_structured(requested))
     try:
-        state = CampaignOrchestrator().run(cfg, root=REPO_ROOT)
+        async with _RUN_LOCK:
+            state = await CampaignOrchestrator().run_async(cfg, root=REPO_ROOT)
     except Exception as exc:  # a playbook can fail — surface it, never fake a finding
         raise HTTPException(500, f"campaign failed: {exc}") from exc
     return state.model_dump(mode="json")
@@ -141,7 +148,8 @@ async def api_sentinel_run(body: SentinelRunIn) -> dict[str, Any]:
     if body.playbook not in ATTACKS:
         raise HTTPException(400, f"unknown playbook: {body.playbook}")
     try:
-        finding = await _sentinel().run_case(body.playbook)
+        async with _RUN_LOCK:
+            finding = await _sentinel().run_case(body.playbook)
     except Exception as exc:
         raise HTTPException(500, f"sentinel run failed: {exc}") from exc
     return finding.model_dump(mode="json")
@@ -156,7 +164,8 @@ async def api_sentinel_retest(body: SentinelRetestIn) -> dict[str, Any]:
         raise HTTPException(404, f"unknown finding: {body.finding_id}")
     finding = sent.load(body.finding_id)
     try:
-        status = await sent.retest(finding)
+        async with _RUN_LOCK:
+            status = await sent.retest(finding)
     except Exception as exc:
         raise HTTPException(500, f"retest failed: {exc}") from exc
     return {"id": finding.id, "status": status, "finding": finding.model_dump(mode="json")}
@@ -177,6 +186,22 @@ async def api_sentinel_events() -> StreamingResponse:
             yield f"data: {event.model_dump_json()}\n\n"
 
     return StreamingResponse(gen(), media_type="text/event-stream")
+
+
+class WhatIfIn(BaseModel):
+    playbooks: list[str] | None = None   # default: every primitive with an executor
+    controls: list[str] | None = None    # default: every control fixing the scenario
+
+
+@app.post("/api/whatif")
+async def api_whatif(body: WhatIfIn) -> dict[str, Any]:
+    """Verified what-if: baseline exposure, one re-run per control, residual with all on."""
+    try:
+        async with _RUN_LOCK:
+            report = await what_if(body.playbooks, body.controls)
+    except (KeyError, ValueError) as exc:  # unknown playbook / control id
+        raise HTTPException(400, str(exc)) from exc
+    return report.model_dump(mode="json")
 
 
 @app.get("/api/benchmark")

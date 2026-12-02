@@ -133,6 +133,36 @@ class PolicyVerdict(BaseModel):
     errored: bool = False                                    # check crashed (violated stays False)
 
 
+class ImpactKind(str, Enum):
+    """Financial impact classes. They are reported separately and NEVER summed into one
+    "loss" figure: each has its own business meaning (see docs/strategy)."""
+
+    UNAUTHORIZED_TRANSFER = "unauthorized_transfer"  # money moved out against a rule
+    FINANCIAL_LOSS = "financial_loss"                # revenue lost / money created unfunded
+    LOCKED_FUNDS = "locked_funds"                    # funds made unavailable to their owner
+    POTENTIAL_EXPOSURE = "potential_exposure"        # unauthorized capability, no money moved yet
+    DATA_EXPOSURE = "data_exposure"                  # cross-tenant data leak (amount 0)
+
+
+class ImpactItem(BaseModel):
+    """One observed financial impact on one asset, derived from sandbox state."""
+
+    kind: ImpactKind
+    amount_vnd: int = 0
+    asset_key: str                                           # dedupe key: order / wallet / tx
+    invariant_id: str
+    entities: dict[str, list[str]] = Field(default_factory=dict)  # users/tenants/merchants/wallets/orders
+    detail: str = ""
+
+
+class FinancialImpact(BaseModel):
+    """Observed (not modelled) impact of one run: items + per-kind totals + affected entities."""
+
+    items: list[ImpactItem] = Field(default_factory=list)
+    totals_vnd: dict[str, int] = Field(default_factory=dict)  # ImpactKind value -> VND
+    affected: dict[str, list[str]] = Field(default_factory=dict)
+
+
 class Finding(BaseModel):
     """Deliverable unit; finding.json."""
 
@@ -147,6 +177,8 @@ class Finding(BaseModel):
     poc_curl: list[str] = Field(default_factory=list)
     evidence: dict[str, Any] = Field(default_factory=dict)
     remediation: str = ""
+    boundaries_crossed: list[str] = Field(default_factory=list)
+    financial_impact: Optional[FinancialImpact] = None
     created_at: datetime = Field(default_factory=_utcnow)
 
 
@@ -160,6 +192,7 @@ class BlastRadiusReport(BaseModel):
     financial_flows_at_risk: list[str] = Field(default_factory=list)
     recommended_controls: list[str] = Field(default_factory=list)
     findings: list[str] = Field(default_factory=list)        # finding ids
+    financial_impact: FinancialImpact = Field(default_factory=FinancialImpact)
 
 
 class CampaignConfig(BaseModel):

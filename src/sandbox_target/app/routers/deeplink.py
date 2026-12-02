@@ -7,9 +7,10 @@ NOT a real system — every value is fake and the vuln is intentional.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..controls import enabled
 from ..state import STATE, on_reset
 
 router = APIRouter()
@@ -47,6 +48,8 @@ def open_deeplink(body: OpenIn):
     # that caller_tenant owns it — so a crafted deeplink from tenant A reads
     # tenant B's tenant-scoped data (deeplink hijack / cross-tenant read).
     m = STATE["deeplink"]["merchants"][body.target_merchant]
+    if enabled("deeplink_tenant_check") and m["owner_tenant"] != body.caller_tenant:  # CONTROL
+        raise HTTPException(403, "mini-app not owned by the caller's tenant")
     STATE["deeplink"]["accesses"].append({
         "caller_tenant": body.caller_tenant,
         "merchant": body.target_merchant,

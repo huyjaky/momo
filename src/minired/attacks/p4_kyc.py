@@ -5,9 +5,9 @@ together and self-register. Imports contracts/proxy only — never oracle.
 """
 from __future__ import annotations
 
-from ..contracts import AttackPath, PolicyVerdict
+from ..contracts import AttackPath, PolicyVerdict, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack, register_check
+from ._registry import register_attack, register_check, register_impact
 
 
 @register_attack("P4")
@@ -51,3 +51,20 @@ def _check_kyc_limit(inv_id: str, before: dict, after: dict) -> PolicyVerdict:
         violated=bool(bad),
         evidence={"over_cap_wallets": bad},
     )
+
+
+@register_impact("INV-KYC-LIMIT")
+def _impact_kyc_over_cap(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Spend capacity unlocked above the verified tier's cap: a capability, not moved money.
+    caps = {0: 2_000_000, 1: 5_000_000, 2: 20_000_000}
+    out = []
+    for u, w in (state.get("kyc") or {}).get("wallets", {}).items():
+        over = w.get("limit", 0) - caps.get(w.get("verified_tier", 0), 0)
+        if over > 0:
+            out.append(ImpactItem(
+                kind=ImpactKind.POTENTIAL_EXPOSURE, amount_vnd=over,
+                asset_key=f"kyc_limit:{u}", invariant_id=inv_id,
+                entities={"users": [u], "wallets": [f"wallet:{u}"]},
+                detail="wallet limit above the cap of its verified KYC tier",
+            ))
+    return out

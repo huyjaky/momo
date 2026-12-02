@@ -12,9 +12,11 @@ import os
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..controls import enabled
 from ..state import STATE, on_reset, _ledger
 
 router = APIRouter()
+_CLAIM_LOCKS: dict[str, asyncio.Lock] = {}   # used only with the promo_atomic_claim control
 
 # Seeded TOCTOU window (seconds). Widened in the sandbox so the race is
 # deterministic to demonstrate; a real target's window is microseconds.
@@ -36,6 +38,7 @@ STATE.setdefault("promo", _seed())
 @on_reset
 def _reset_promo() -> None:
     STATE["promo"] = _seed()
+    _CLAIM_LOCKS.clear()
 
 
 class ClaimIn(BaseModel):
@@ -48,6 +51,20 @@ async def claim(body: ClaimIn):
     promo = STATE["promo"].get(body.code)
     if not isinstance(promo, dict) or "bonus" not in promo:   # rejects unknown code / "wallets"
         raise HTTPException(404, "unknown promo code")
+    if enabled("promo_atomic_claim"):  # CONTROL: atomic claim + funded credit
+        async with _CLAIM_LOCKS.setdefault(body.code, asyncio.Lock()):
+            if body.user in promo["claims"] or promo["budget_left"] < promo["bonus"]:
+                raise HTTPException(409, "already claimed or budget exhausted")
+            await asyncio.sleep(RACE_WINDOW)
+            bonus = promo["bonus"]
+            wallets = STATE["promo"]["wallets"]
+            wallets[body.user] = wallets.get(body.user, 0) + bonus
+            promo["budget_left"] -= bonus
+            promo["claims"].append(body.user)
+            _ledger(f"promo:{body.code}:{body.user}", bonus)
+            _ledger(f"promo_fund:{body.code}:{body.user}", -bonus)   # debit the campaign budget
+            return {"user": body.user, "code": body.code, "bonus": bonus,
+                    "wallet": wallets[body.user], "budget_left": promo["budget_left"]}
     # SEEDED VULN (P3): check-then-act with no per-identity claim lock and no
     # atomic budget decrement — concurrent claims by one identity all read the
     # same pre-decrement state here and slip past the guard (mule-ring style).

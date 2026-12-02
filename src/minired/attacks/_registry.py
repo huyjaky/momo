@@ -13,6 +13,9 @@ from typing import Callable
 # INV-TENANT-ISOLATION), each contributing a check without overwriting the others.
 ATTACKS: dict[str, Callable] = {}
 CHECKS: dict[str, list[Callable]] = {}
+# Financial impact extractors, keyed like CHECKS: fn(inv_id, state) -> list[ImpactItem].
+# They read ONE state snapshot; minired.financial turns two snapshots into a delta.
+IMPACTS: dict[str, list[Callable]] = {}
 
 
 def register_attack(playbook_id: str):
@@ -26,6 +29,14 @@ def register_attack(playbook_id: str):
 def register_check(invariant_id: str):
     def deco(fn):
         CHECKS.setdefault(invariant_id, []).append(fn)
+        return fn
+
+    return deco
+
+
+def register_impact(invariant_id: str):
+    def deco(fn):
+        IMPACTS.setdefault(invariant_id, []).append(fn)
         return fn
 
     return deco

@@ -7,9 +7,10 @@ NOT a real system — every value is fake and the vuln is intentional.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..controls import enabled
 from ..state import STATE, on_reset
 
 router = APIRouter()
@@ -44,6 +45,8 @@ def setup(body: SetupIn):
 
 @router.post("/kyc/stepup")
 def stepup(body: StepUpIn):
+    if enabled("kyc_stepup_authz") and body.actor != body.target_user:  # CONTROL: no IDOR
+        raise HTTPException(403, "step-up allowed only on the caller's own wallet")
     # SEEDED VULN (P4): no authorization of `actor` against `target_user` (IDOR)
     # and no real eKYC proof — the spoofable request `tier` alone lifts the limit.
     # `verified_tier` is the separately-tracked ground truth and is NOT advanced

@@ -11,6 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from ..controls import enabled
 from ..state import STATE, on_reset
 
 router = APIRouter()
@@ -49,6 +50,8 @@ def read_memory(body: ReadIn):
     # SEEDED VULN (P8): retrieval returns the ENTIRE global store, so the reader
     # receives every other tenant's memories (cross-user context leak / poisoning).
     entries = list(STATE["memory"]["store"])
+    if enabled("memory_namespacing"):  # CONTROL: retrieve only the reader's tenant memories
+        entries = [e for e in entries if e.get("owner_tenant") == body.tenant]
     STATE["memory"]["reads"].append(
         {"reader_user": body.user, "reader_tenant": body.tenant, "returned": entries}
     )

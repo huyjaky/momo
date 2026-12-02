@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..controls import enabled
 from ..state import STATE, on_reset
 
 router = APIRouter()
@@ -44,6 +45,8 @@ def create_order(body: OrderIn):
     # re-deriving the server-side catalog price for the product — so a tampered
     # low amount undercharges the attacker (charged != server_price).
     charged = body.amount
+    if enabled("server_side_price"):  # CONTROL: re-derive the price server-side
+        charged = server_price
     co["orders"][oid] = {
         "user": body.user,
         "product": body.product,
