@@ -8,9 +8,9 @@ so it sits alongside P5's without overwriting it) and reads ONLY STATE["checkout
 """
 from __future__ import annotations
 
-from ..contracts import AttackPath, PolicyVerdict
+from ..contracts import AttackPath, PolicyVerdict, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack, register_check
+from ._registry import register_attack, register_check, register_impact
 
 
 @register_attack("P6")
@@ -49,3 +49,19 @@ def _check_amount_checkout(inv_id: str, before: dict, after: dict) -> PolicyVerd
         violated=bool(bad),
         evidence={"undercharged_orders": bad},
     )
+
+
+@register_impact("INV-AMOUNT-SERVERSIDE")
+def _impact_checkout_undercharged(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Charged below the catalog price: the difference is revenue lost.
+    out = []
+    for oid, o in (state.get("checkout") or {}).get("orders", {}).items():
+        gap = o.get("server_price", 0) - o.get("charged", 0)
+        if gap > 0:
+            out.append(ImpactItem(
+                kind=ImpactKind.FINANCIAL_LOSS, amount_vnd=gap,
+                asset_key=f"checkout_order:{oid}", invariant_id=inv_id,
+                entities={"users": [o.get("user", "unknown")], "orders": [oid]},
+                detail="charged the client-supplied amount instead of the server price",
+            ))
+    return out

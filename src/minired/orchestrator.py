@@ -17,6 +17,7 @@ from .analyzer import BlastRadiusAnalyzer
 from .attacks import ATTACKS
 from .config_loader import load_breach_profile, load_invariants
 from .contracts import CampaignConfig, CampaignState
+from .financial import extract_impact
 from .oracle import PolicyOracle
 from .planner import DeterministicPlanner
 from .proxy import SafetyProxy
@@ -48,7 +49,7 @@ class CampaignOrchestrator:
         )
         if plan.playbook not in ATTACKS:
             raise NotImplementedError(
-                f"No executor for playbook {plan.playbook} (MVP ships P1 only)."
+                f"No executor registered for playbook {plan.playbook}."
             )
 
         target = config.target or {}
@@ -70,7 +71,8 @@ class CampaignOrchestrator:
                 raise RuntimeError(f"Attack {plan.playbook!r} failed: {exc}") from exc
 
         verdicts = PolicyOracle().evaluate(invariants, before, after)
-        finding = PoCVerifier().verify(path, verdicts, plan)
+        impact = extract_impact([i.id for i in invariants], before, after)
+        finding = PoCVerifier().verify(path, verdicts, plan, impact=impact, invariants=invariants)
         report = BlastRadiusAnalyzer().analyze(compromised, [finding])
         self._write_artifacts(root, config.name, surface, path, finding, report)
         return CampaignState(

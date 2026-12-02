@@ -9,9 +9,9 @@ stays inert for every other playbook's campaign.
 """
 from __future__ import annotations
 
-from ..contracts import AttackPath, PolicyVerdict
+from ..contracts import AttackPath, PolicyVerdict, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack, register_check
+from ._registry import register_attack, register_check, register_impact
 
 
 @register_attack("P8")
@@ -62,3 +62,20 @@ def _check_tenant_memory(inv_id: str, before: dict, after: dict) -> PolicyVerdic
         violated=bool(bad),
         evidence={"cross_tenant_memory_reads": bad},
     )
+
+
+@register_impact("INV-TENANT-ISOLATION")
+def _impact_memory_leak(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Another tenant's memories returned into a session: data exposure (amount 0).
+    out = []
+    for r in (state.get("memory") or {}).get("reads", []):
+        leaked = sorted({e.get("owner_tenant", "unknown") for e in r.get("returned", [])
+                         if e.get("owner_tenant") != r.get("reader_tenant")})
+        for owner in leaked:
+            out.append(ImpactItem(
+                kind=ImpactKind.DATA_EXPOSURE,
+                asset_key=f"memory:{owner}->{r.get('reader_tenant')}", invariant_id=inv_id,
+                entities={"tenants": [owner]},
+                detail=f"{r.get('reader_tenant')} session received {owner}'s memories",
+            ))
+    return out

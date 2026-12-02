@@ -12,9 +12,17 @@ raise a finding as `NEEDS_FIX` → a human fixes the code → **deterministicall
 invariant holds ("fixed") or still breaks ("chưa"). It also benchmarks Abnormal-Detection (AD)
 and Root-Cause-Analysis (RCA) methods over real in-process runs.
 
+## Positioning (2026-12-02, see docs/strategy/REPOSITIONING_PROPOSAL.md)
+**Counterfactual Financial Exposure Validation.** MiniRed tells you how many VND a specific
+assumed compromise moves, which wallets, orders and tenants it touches, and how much each
+security control removes. Every figure is proven by re-execution in a synthetic sandbox; none
+is estimated. Vulnerability discovery and generic LLM red-teaming are out of scope: tools like
+Strix and Promptfoo cover them, and their findings are inputs to MiniRed.
+
 ## Unique mechanism (one sentence)
-Every finding is a **deterministic proof** — a reproducible PoC (cURL) against a named invariant,
-and the only thing that certifies a fix is the playbook+oracle retest, never the LLM's opinion.
+Every finding is a **deterministic proof**: a reproducible PoC (cURL) against a named invariant,
+together with the **observed** VND impact it caused. A control's value is certified the same way,
+by re-running the scenario with that control on. The LLM's opinion never certifies anything.
 
 ## Audience & scene
 Security engineers and purple-team operators (red+blue fused). **[assumed]** They work on

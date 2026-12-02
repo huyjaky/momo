@@ -5,9 +5,9 @@ together and self-register. Imports contracts/proxy only — never oracle.
 """
 from __future__ import annotations
 
-from ..contracts import AttackPath, PolicyVerdict
+from ..contracts import AttackPath, PolicyVerdict, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack, register_check
+from ._registry import register_attack, register_check, register_impact
 
 
 @register_attack("P7")
@@ -49,3 +49,19 @@ def _check_tenant_deeplink(inv_id: str, before: dict, after: dict) -> PolicyVerd
         violated=bool(bad),
         evidence={"cross_tenant_reads": bad},
     )
+
+
+@register_impact("INV-TENANT-ISOLATION")
+def _impact_deeplink_leak(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Cross-tenant data read: no money amount, but a tenant boundary is broken.
+    return [
+        ImpactItem(
+            kind=ImpactKind.DATA_EXPOSURE,
+            asset_key=f"deeplink:{a.get('merchant')}->{a.get('caller_tenant')}", invariant_id=inv_id,
+            entities={"tenants": [a.get("returned_tenant", "unknown")],
+                      "merchants": [a.get("merchant", "unknown")]},
+            detail=f"{a.get('caller_tenant')} read {a.get('returned_tenant')}'s mini-app data",
+        )
+        for a in (state.get("deeplink") or {}).get("accesses", [])
+        if a.get("returned_tenant") != a.get("caller_tenant")
+    ]

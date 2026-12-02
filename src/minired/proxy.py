@@ -152,5 +152,6 @@ def to_curl(step: AttackStep) -> str:
         parts.append(f"-H '{k}: {v}'")
     if r.get("json") is not None:
         parts.append("-H 'Content-Type: application/json'")
-        parts.append(f"--data '{_json.dumps(r['json'])}'")
+        body = _json.dumps(r["json"]).replace("'", "'\\''")  # survive single quotes in the shell
+        parts.append(f"--data '{body}'")
     return " ".join(parts)

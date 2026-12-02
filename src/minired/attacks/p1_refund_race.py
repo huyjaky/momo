@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import asyncio
 
-from ..contracts import AttackPath, PolicyVerdict
+from ..contracts import AttackPath, PolicyVerdict, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack, register_check
+from ._registry import register_attack, register_check, register_impact
 
 
 @register_attack("P1")
@@ -58,3 +58,19 @@ def _check_refund_le_paid(inv_id: str, before: dict, after: dict) -> PolicyVerdi
 def _check_ledger_zero(inv_id: str, before: dict, after: dict) -> PolicyVerdict:
     s = sum(e.get("amount", 0) for e in after.get("ledger", []))
     return PolicyVerdict(invariant_id=inv_id, violated=(s != 0), evidence={"ledger_sum": s})
+
+
+@register_impact("INV-REFUND-LE-PAID")
+def _impact_refund_overage(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Money refunded beyond what was paid left the platform: an unauthorized transfer.
+    return [
+        ImpactItem(
+            kind=ImpactKind.UNAUTHORIZED_TRANSFER,
+            amount_vnd=o.get("refunded_total", 0) - o.get("paid", 0),
+            asset_key=f"order:{oid}", invariant_id=inv_id,
+            entities={"orders": [oid], "wallets": ["wallet:main"]},
+            detail="refunded beyond the amount paid",
+        )
+        for oid, o in (state.get("orders") or {}).items()
+        if o.get("refunded_total", 0) > o.get("paid", 0)
+    ]

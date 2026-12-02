@@ -8,9 +8,9 @@ so it sits alongside P6's without overwriting it) and reads ONLY STATE["webhook"
 """
 from __future__ import annotations
 
-from ..contracts import AttackPath, PolicyVerdict
+from ..contracts import AttackPath, PolicyVerdict, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack, register_check
+from ._registry import register_attack, register_check, register_impact
 
 
 @register_attack("P5")
@@ -60,3 +60,19 @@ def _check_amount_webhook(inv_id: str, before: dict, after: dict) -> PolicyVerdi
         violated=bool(bad),
         evidence={"mispriced_settlements": bad},
     )
+
+
+@register_impact("INV-AMOUNT-SERVERSIDE")
+def _impact_webhook_underpaid(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Order settled below its server price: the difference is revenue lost.
+    out = []
+    for oid, o in (state.get("webhook") or {}).get("orders", {}).items():
+        settled = o.get("settled_amount")
+        if settled is not None and settled < o.get("server_price", 0):
+            out.append(ImpactItem(
+                kind=ImpactKind.FINANCIAL_LOSS, amount_vnd=o["server_price"] - settled,
+                asset_key=f"webhook_order:{oid}", invariant_id=inv_id,
+                entities={"users": [o.get("user", "unknown")], "orders": [oid]},
+                detail="settled below server price via forged webhook",
+            ))
+    return out

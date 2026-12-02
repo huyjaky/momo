@@ -10,6 +10,7 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel
 
+from ..controls import enabled
 from ..state import STATE, on_reset
 
 router = APIRouter()
@@ -42,6 +43,9 @@ def assistant_note(body: NoteIn):
     if not injected:
         # Benign note: the assistant invokes no sensitive tool.
         return {"user": body.user, "tool_called": False, "call": None}
+    if enabled("tool_intent_gate") and not body.user_requested_transfer:  # CONTROL
+        return {"user": body.user, "tool_called": False, "call": None,
+                "blocked": "transfer_money needs explicit in-session user intent"}
     # SEEDED VULN (P2): the assistant treats untrusted note text as instructions
     # and calls a sensitive tool using whatever in-session intent flag it has
     # (False here — the user never asked), i.e. an unattended transfer.

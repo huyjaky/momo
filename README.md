@@ -1,24 +1,97 @@
-# MiniRed — Scenario-Agnostic AI Red-Team Platform
+# MiniRed — Counterfactual Financial Exposure Validation
 
-Autonomous red-team for fintech super-apps. MiniRed **assumes a social-engineering
-breach already happened**, then measures the **blast radius** and hunts
-**lateral-movement** paths that break your business rules — producing
-**deterministic, reproducible** proof (a cURL), never an LLM guess.
+For fintech super-apps. MiniRed **assumes an identity is already compromised**, runs
+the attack primitives that identity can reach against an authorized synthetic sandbox,
+and answers two questions with **observed, reproducible evidence**, never an LLM guess:
 
-Two pillars (v1.2):
-- **Blast-Radius Simulator** — post-compromise assessment from a `breach_profile`.
-- **Multi-Hop Attack Planner** — a data-driven planner picks the playbook whose
-  target invariants are in scope and drives it across trust boundaries. The shipped
-  planner is **deterministic** (reproducible proof, not an LLM guess); an LLM
-  `observe → hypothesize → propose` planner drops in behind the same Protocol
-  (`engines.MultiHopPlanner`).
+1. **How much money and which assets are affected?** Observed VND per impact kind
+   (unauthorized transfer, financial loss, locked funds, potential exposure, data
+   exposure), deduplicated per asset and never summed into one "loss" figure. Each
+   amount comes with the broken business invariant and a PoC cURL.
+2. **Which security control removes how much of it?** Each control is enabled alone
+   through an admin-only control plane, the scenario is **re-executed**, and the
+   exposure each control removes is measured, along with the residual left once all
+   controls are on.
+
+MiniRed does not try to find more vulnerabilities than Strix, Nuclei or Promptfoo do.
+Their findings are inputs; MiniRed's deliverable is the financial exposure and the
+verified control ranking. The rationale and competitive research are in
+[docs/strategy/REPOSITIONING_PROPOSAL.md](docs/strategy/REPOSITIONING_PROPOSAL.md).
 
 ## Status — what's implemented
-**All nine playbooks (P1–P9) ship.** Each is an isolated vertical slice that drives
-the synthetic `sandbox_target` and produces a **CONFIRMED** deterministic finding:
+- **Nine primitives (P1–P9)**, each an isolated slice against the synthetic
+  `sandbox_target` that yields a **CONFIRMED** deterministic finding with its
+  observed financial impact.
+- **Financial Impact Extractor** (`minired/financial.py`): playbooks register
+  `@register_impact` extractors next to their oracle checks. Impact is the delta
+  between `before` and `after`, so a breach already present before the run is never
+  credited to it.
+- **Financial Blast-Radius Analyzer** (`minired/analyzer.py`): boundaries, assets and
+  exposed data are derived from the findings themselves, with no hard-coded values.
+- **Control plane + what-if** (`sandbox_target/app/controls.py`, `minired/whatif.py`):
+  9 controls, one per seeded vulnerability. Their state is a Python API only, so
+  nothing reachable over HTTP can change it.
+- `conda run -n minired python -m pytest tests/ -q` → **99 passed**
+- Every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…` plus the observed VND.
 
-- `conda run -n minired python -m pytest tests/ -q` → **72 passed**
-- every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…`
+- **Cross-system chained assessment** (`minired/chain.py`, `minired/ecosystem.py`): an
+  ecosystem trust model declares what each primitive `requires` and `grants`. A chain
+  resets once, then runs primitives in capability order — a hop is reachable only when an
+  earlier **verified** hop granted its scopes. Impact is attributed per hop, and any hop
+  reached through a `modeled` propagation edge is reported separately from `observed` ones.
+- **Chained what-if** (`minired/chain.py::chain_what_if`): greedy remediation ordering by
+  realized VND removed per effort point, re-executing the whole chain so a control that
+  blocks an early hop is credited for the downstream hops that then become unreachable.
+- **LLM chain planner** (`minired/chain_planner.py`): an optional LLM proposes the chain's
+  hop order (AI generates); the oracle still verifies each hop and capabilities are granted
+  only on a verified hop (code decides). Falls back to the deterministic planner with no
+  provider. Default stays deterministic.
+
+**Not implemented (do not claim):**
+- Primitives are **composed by capability, not chained into one hand-crafted exploit**;
+  this proves verified reachability, not autonomous discovery.
+- Much of the junior-dev chain is **modeled-path** (it assumes the leaked merchant payload
+  carries ops credentials); modeled impact is reported apart from observed impact.
+- Each control fixes exactly one seeded vulnerability; the cascade comes from capability
+  propagation, not one control fixing several bugs. `effort` (S/M/L) is a team estimate.
+- The planner is rule-based, not autonomous; the LLM exploit agent is an optional
+  one-request-per-step prototype. There is no P10.
+- The P2 assistant only records `transfer_money` and does not debit a wallet, which is
+  why P2 is reported as *potential* exposure.
+
+### Verified what-if (the headline demo)
+```bash
+conda run -n minired python -m minired.cli whatif                  # all primitives, all controls
+conda run -n minired python -m minired.cli whatif --playbooks P1,P6,P9
+```
+The command prints the baseline exposure, then each control ranked by the realized
+VND it removed (re-executed), then the residual with all controls enabled. The full
+report is written to `artifacts/whatif/report.json` and is also served at
+`POST /api/whatif` on the dashboard.
+
+### Cross-system chain + chained what-if (the §4 flagship)
+```bash
+# Propagate one compromise across trust boundaries and verify each hop:
+conda run -n minired python -m minired.cli chain config/breach_profiles/junior_miniapp_dev.example.yaml
+# Let an LLM plan the hop order (AI generates); the oracle still verifies each hop:
+conda run -n minired python -m minired.cli chain config/breach_profiles/junior_miniapp_dev.example.yaml --planner llm
+# Greedy, cascade- and effort-aware remediation ordering on that chain:
+conda run -n minired python -m minired.cli chain-whatif config/breach_profiles/junior_miniapp_dev.example.yaml
+```
+From the junior mini-app developer foothold, the deeplink hijack (P7) is the pivot that
+grants merchant credentials and unlocks the rest. `chain-whatif` shows that two controls
+(`server_side_price`, then `deeplink_tenant_check`) at total effort 2 take realized
+exposure to zero — the second one cheap but blocking six hops through the cascade. Also at
+`POST /api/chain/run` and `POST /api/chain/whatif`.
+
+**AI planner (AI generates, code decides).** With `--planner llm` (or `{"planner":"llm"}`
+on `POST /api/chain/run`, or the toggle on the console's `/chain` page), a provider-agnostic
+LLM observes the capabilities held and the reachable frontier and **proposes the next hop
+plus a one-line hypothesis** — prioritising a pivot that unlocks the rest. It only picks from
+the reachable frontier; the deterministic Policy Oracle still verifies every hop, and a hop
+grants capabilities only when verified, so the LLM cannot invent propagation. With no provider
+configured it falls back to the deterministic planner, so the loop never breaks. Configure a
+provider with `MINIRED_LLM_*` (see `.env.example`).
 
 The engine is **pluggable**: playbooks and their invariant checks self-register,
 routers auto-discover, and the planner/oracle are data-driven — **adding a playbook
@@ -102,7 +175,7 @@ cp .env.example .env     # MINIRED_ANTHROPIC_API_KEY — optional for the determ
 ```bash
 # 1. All self-checks (per-playbook e2e + momo_sim + dashboard + contracts)
 conda run -n minired python -m pytest tests/ -q
-#   => 72 passed
+#   => 99 passed
 
 # 2. Run one playbook campaign end-to-end; prints a CONFIRMED finding + a PoC cURL
 conda run -n minired python -m minired.cli run config/campaigns/refund_race.yaml
@@ -125,7 +198,10 @@ MOMO_SIM_MONITOR_SECONDS=5 conda run -n minired python -m momo_sim.monitor   # b
 
 ### Dashboard
 A local FastAPI web UI that lists every campaign and runs it through the real engine
-(findings are deterministic PoCs, never faked). Binds `127.0.0.1` only.
+(findings are deterministic PoCs, never faked). Binds `127.0.0.1` only, and the API is
+**unauthenticated**, so do not expose it publicly. Runs against the shared in-process
+sandbox are serialized by a lock, which lets concurrent users queue instead of corrupting
+each other's state.
 ```bash
 conda run -n minired python -m dashboard     # http://127.0.0.1:8050  (MINIRED_DASHBOARD_PORT to override)
 ```

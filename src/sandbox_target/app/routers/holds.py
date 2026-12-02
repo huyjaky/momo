@@ -9,9 +9,10 @@ fake.
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from ..controls import enabled
 from ..state import STATE, on_reset
 
 router = APIRouter()
@@ -55,6 +56,14 @@ def create_hold(body: HoldIn):
     # SEEDED VULN (P9): no actor==target_user authz, no per-wallet cap check, and
     # no TTL — holds accumulate without bound and never release, locking funds.
     w = STATE["holds"]["wallets"][body.target_user]
+    if enabled("hold_cap_and_authz"):  # CONTROL: ownership + per-wallet cap + TTL
+        if body.actor != body.target_user:
+            raise HTTPException(403, "holds only on the caller's own wallet")
+        if w["held"] + body.amount > STATE["holds"]["max_per_wallet"]:
+            raise HTTPException(409, "per-wallet hold cap reached")
+        w["held"] += body.amount
+        STATE["holds"]["holds"].append({"user": body.target_user, "amount": body.amount, "ttl": 900})
+        return w
     w["held"] += body.amount
     STATE["holds"]["holds"].append(
         {"user": body.target_user, "amount": body.amount, "ttl": None}

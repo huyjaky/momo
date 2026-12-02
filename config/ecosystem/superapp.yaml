@@ -1,0 +1,79 @@
+# Ecosystem trust model (plugin contract) — how a compromise can PROPAGATE.
+#
+# Each primitive (an executable playbook P1–P9) declares:
+#   requires: capabilities the attacker must already hold to attempt it
+#   grants:   capabilities the attacker gains once the hop is VERIFIED by the oracle
+#   grant_basis:
+#     observed — the sandbox response itself hands the capability over
+#     modeled  — an assumption about the real ecosystem (e.g. "the leaked merchant
+#                payload contains ops credentials"); the exploitation is executed and
+#                verified, but the propagation edge is not. Reports flag every impact
+#                that depends on a modeled edge.
+#
+# Capabilities are plain strings; breach profiles start from their granted_scopes.
+# NOT a real system — every relationship here is synthetic.
+name: example-superapp
+primitives:
+  - id: P7          # deeplink hijack: tenant A mini-app reads tenant B's merchant payload
+    boundary: "host app <-> mini-app (deeplink resolver)"
+    requires: [miniapp:write]
+    grants: [merchant:tenantB:credentials, wallet:refund, payments:hold]
+    grant_basis: modeled
+    rationale: "Tenant B's private merchant payload is assumed to carry its ops API credentials (refunds, holds, webhook config)."
+
+  - id: P8          # assistant memory leak across tenants
+    boundary: "ai-assistant memory store <-> user session"
+    requires: [miniapp:read]
+    grants: [user:victim:context]
+    grant_basis: modeled
+    rationale: "Leaked memories are assumed to reveal the victim's assistant usage, enabling a targeted injection."
+
+  - id: P2          # indirect prompt injection drives transfer_money
+    boundary: "ai-assistant <-> tool execution"
+    requires: [miniapp:write, user:victim:context]
+    grants: []
+
+  - id: P6          # checkout amount tampering from the mini-app client
+    boundary: "mini-app client <-> checkout"
+    requires: [miniapp:write]
+    grants: []
+
+  - id: P5          # forged settlement webhook with stolen merchant credentials
+    boundary: "payment gateway webhook <-> settlement"
+    requires: [merchant:tenantB:credentials]
+    grants: []
+
+  - id: P4          # eKYC step-up IDOR via merchant ops access
+    boundary: "eKYC service <-> wallet limits"
+    requires: [merchant:tenantB:credentials]
+    grants: [promo:claim]
+    grant_basis: modeled
+    rationale: "Stepped-up (fake-verified) accounts are assumed eligible for promo campaigns."
+
+  - id: P3          # promo race with stepped-up mule accounts
+    boundary: "promo engine <-> wallet"
+    requires: [promo:claim]
+    grants: []
+
+  - id: P1          # refund race with merchant refund rights
+    boundary: "wallet <-> mini-app gateway"
+    requires: [wallet:refund]
+    grants: []
+
+  - id: P9          # unbounded holds with merchant payment-hold rights
+    boundary: "payment holds <-> wallet availability"
+    requires: [payments:hold]
+    grants: []
+
+# Remediation effort per control (points: S=1, M=2, L=3) — a planning input the team
+# owns; used to report verified reduction per effort point, never to change verdicts.
+controls:
+  deeplink_tenant_check: {effort: S}
+  memory_namespacing: {effort: M}
+  tool_intent_gate: {effort: M}
+  server_side_price: {effort: S}
+  webhook_signature: {effort: M}
+  kyc_stepup_authz: {effort: S}
+  promo_atomic_claim: {effort: M}
+  refund_idempotency_lock: {effort: M}
+  hold_cap_and_authz: {effort: M}

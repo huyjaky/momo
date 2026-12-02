@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import asyncio
 
-from ..contracts import AttackPath, PolicyVerdict
+from ..contracts import AttackPath, PolicyVerdict, ImpactItem, ImpactKind
 from ..proxy import SafetyProxy
-from ._registry import register_attack, register_check
+from ._registry import register_attack, register_check, register_impact
 
 HOLDS = 5          # hold-creating requests the attacker spams
 AMOUNT = 500_000   # per hold; 5 * 500_000 = 2_500_000 > MAX_PER_WALLET (1_000_000)
@@ -63,3 +63,22 @@ def _check_unbounded_hold(inv_id: str, before: dict, after: dict) -> PolicyVerdi
         violated=violated,
         evidence={"over_cap_wallets": over, "holds_without_ttl": len(no_ttl)},
     )
+
+
+@register_impact("INV-NO-UNBOUNDED-HOLD")
+def _impact_locked_funds(inv_id: str, state: dict) -> list[ImpactItem]:
+    # Funds held past the per-wallet cap are locked away from their owner; a hold
+    # cannot lock more than the wallet's balance.
+    h = state.get("holds") or {}
+    cap = h.get("max_per_wallet", 0)
+    return [
+        ImpactItem(
+            kind=ImpactKind.LOCKED_FUNDS,
+            amount_vnd=min(w.get("held", 0), w.get("balance", 0)),
+            asset_key=f"wallet_holds:{u}", invariant_id=inv_id,
+            entities={"users": [u], "wallets": [f"wallet:{u}"]},
+            detail=f"held {w.get('held', 0)} > cap {cap}, no TTL",
+        )
+        for u, w in h.get("wallets", {}).items()
+        if w.get("held", 0) > cap
+    ]
