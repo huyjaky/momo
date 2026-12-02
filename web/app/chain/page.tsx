@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Play, ArrowBendDownRight, Prohibit, Lightning, Key } from "@phosphor-icons/react";
+import { Play, ArrowBendDownRight, Prohibit, Lightning, Key, Sparkle } from "@phosphor-icons/react";
 import {
   getChainProfiles,
   runChain,
   runChainWhatIf,
   fmtVnd,
+  type ChainPlanner,
   type ChainProfile,
   type ChainReport,
   type ChainWhatIf,
@@ -82,6 +83,14 @@ function HopRow({ h, pivot, last }: { h: HopResult; pivot: string | null; last: 
               <Key size={11} weight="fill" /> pivot
             </span>
           ) : null}
+          {h.proposed_by === "llm" ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full border border-iris-400/40 bg-iris-500/10 px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide text-iris-300"
+              title="An LLM planner chose this hop; the oracle still verified it."
+            >
+              <Sparkle size={11} weight="fill" /> AI pick
+            </span>
+          ) : null}
           {h.depends_on_modeled ? (
             <span className="rounded-full border border-sig-amber/40 bg-sig-amber/10 px-2 py-0.5 text-[10.5px] font-medium text-sig-amber">
               modeled path
@@ -113,6 +122,12 @@ function HopRow({ h, pivot, last }: { h: HopResult; pivot: string | null; last: 
             ) : null}
           </div>
         )}
+        {h.proposed_by === "llm" && h.hypothesis ? (
+          <p className="mt-2 flex items-start gap-1.5 text-[12px] italic text-iris-300/90">
+            <Sparkle size={12} weight="fill" className="mt-0.5 shrink-0" />
+            <span>{h.hypothesis}</span>
+          </p>
+        ) : null}
       </div>
     </li>
   );
@@ -192,6 +207,7 @@ export default function ChainPage() {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState<"chain" | "whatif" | null>(null);
+  const [planner, setPlanner] = useState<ChainPlanner>("deterministic");
   const [report, setReport] = useState<ChainReport | null>(null);
   const [whatif, setWhatIf] = useState<ChainWhatIf | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
@@ -216,7 +232,7 @@ export default function ChainPage() {
     setWhatIf(null);
     setBusy("chain");
     try {
-      setReport(await runChain(profile));
+      setReport(await runChain(profile, planner));
     } catch (e) {
       setReport(null);
       setRunError(e instanceof Error ? e.message : String(e));
@@ -254,7 +270,7 @@ export default function ChainPage() {
         description="Propagate one assumed compromise across trust boundaries. A hop is reachable only once an earlier verified hop grants its scopes — reachability is proven by execution, not narrated. Modeled-path hops rely on an assumed propagation edge and are reported apart from observed ones."
       />
 
-      <div className="mb-6 flex flex-wrap gap-2">
+      <div className="mb-5 flex flex-wrap gap-2">
         {profiles.map((p) => {
           const active = selected === p.profile;
           return (
@@ -270,6 +286,31 @@ export default function ChainPage() {
             </Button>
           );
         })}
+      </div>
+
+      {/* planner: who chooses the hop order. AI generates, the oracle still verifies. */}
+      <div className="mb-6 flex flex-wrap items-center gap-3">
+        <span className="text-[12px] uppercase tracking-wide text-fg-dim">Planner</span>
+        <div className="inline-flex rounded-lg border border-line-2 p-0.5">
+          {(["deterministic", "llm"] as ChainPlanner[]).map((p) => (
+            <button
+              key={p}
+              onClick={() => setPlanner(p)}
+              aria-pressed={planner === p}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                planner === p ? "bg-iris-500/15 text-iris-300" : "text-fg-dim hover:text-fg-muted"
+              }`}
+            >
+              {p === "llm" ? <Sparkle size={13} weight={planner === p ? "fill" : "regular"} /> : null}
+              {p === "llm" ? "AI planner" : "Deterministic"}
+            </button>
+          ))}
+        </div>
+        <span className="text-[12px] text-fg-dim">
+          {planner === "llm"
+            ? "An LLM proposes the hop order; the oracle still verifies every hop. Falls back to deterministic if no model is configured."
+            : "Lowest-id reachable hop first — stable, no model needed."}
+        </span>
       </div>
 
       <AsyncState loading={loading} error={error} onRetry={load} skeletonRows={3}>
@@ -309,9 +350,14 @@ export default function ChainPage() {
 
             <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,400px)]">
               <section className="panel overflow-hidden">
-                <div className="flex items-center justify-between border-b border-line px-4 py-3">
+                <div className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
                   <h2 className="text-sm font-semibold">Propagation path</h2>
-                  <span className="text-[11px] uppercase tracking-wide text-fg-dim">
+                  <span className="flex items-center gap-2 text-[11px] uppercase tracking-wide text-fg-dim">
+                    {report.hops.some((h) => h.proposed_by === "llm") ? (
+                      <span className="inline-flex items-center gap-1 text-iris-300">
+                        <Sparkle size={11} weight="fill" /> AI-ordered
+                      </span>
+                    ) : null}
                     {report.breach_id}
                   </span>
                 </div>

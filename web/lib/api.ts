@@ -192,7 +192,12 @@ export interface HopResult {
   grant_basis: string;
   depends_on_modeled: boolean;
   impact: FinancialImpact;
+  proposed_by: string; // "llm" | "deterministic"
+  hypothesis: string;
+  order: number;
 }
+
+export type ChainPlanner = "deterministic" | "llm";
 
 export interface ChainReport {
   breach_id: string;
@@ -202,6 +207,7 @@ export interface ChainReport {
   modeled_impact: FinancialImpact;
   boundaries_crossed: string[];
   affected: Record<string, string[]>;
+  planner: string;
   notes: string[];
 }
 
@@ -296,8 +302,11 @@ export const runWhatIf = (playbooks?: string[], controls?: string[]) =>
 
 export const getChainProfiles = () => request<ChainProfile[]>("/api/chain/profiles");
 
-export const runChain = (profile: string) =>
-  request<ChainReport>("/api/chain/run", { method: "POST", body: JSON.stringify({ profile }) });
+export const runChain = (profile: string, planner: ChainPlanner = "deterministic") =>
+  request<ChainReport>("/api/chain/run", {
+    method: "POST",
+    body: JSON.stringify({ profile, planner }),
+  });
 
 export const runChainWhatIf = (profile: string) =>
   request<ChainWhatIf>("/api/chain/whatif", { method: "POST", body: JSON.stringify({ profile }) });

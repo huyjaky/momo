@@ -7,6 +7,8 @@ the reset-less chain proxy, and the cascade-aware greedy remediation ordering.
 import asyncio
 from pathlib import Path
 
+import re
+
 import httpx
 import pytest
 
@@ -18,6 +20,7 @@ from minired.chain import (
     run_chain,
     run_chain_from_profile,
 )
+from minired.chain_planner import DeterministicChainPlanner, LLMChainPlanner
 from minired.ecosystem import load_ecosystem
 from sandbox_target.app import controls as control_plane
 
@@ -82,6 +85,60 @@ async def test_chain_what_if_is_cascade_and_effort_aware():
     assert len(cascade.hops_blocked) >= 4, "blocking P7 should block several downstream hops"
     assert rep.residual_all["realized_vnd"] == 0
     assert control_plane.active() == []
+
+
+class _PivotFirstLLM:
+    """Offline mock planner LLM: parses the frontier out of the prompt and picks the hop
+    that grants the most capabilities (pivot-first), proving the LLM reorders selection."""
+
+    def complete(self, system, messages, **kw):
+        prompt = messages[-1]["content"]
+        best, best_n = None, -1
+        for m in re.finditer(r"id=(P\d)\b.*?grants=(\[[^\]]*\]|\S+)", prompt):
+            pid, grants = m.group(1), m.group(2)
+            n = 0 if grants in ("[]", "None") else grants.count(":") + grants.count(",") + 1
+            if n > best_n:
+                best, best_n = pid, n
+        return f'{{"playbook": "{best}", "hypothesis": "{best} grants the most reach"}}'
+
+
+class _JunkLLM:
+    def complete(self, system, messages, **kw):
+        return "sorry, I can't do that"
+
+
+@pytest.mark.asyncio
+async def test_llm_planner_drives_hop_order_oracle_still_verifies():
+    eco = load_ecosystem(ECO)
+    rep = await run_chain(eco, ["miniapp:read", "miniapp:write"], breach_id="bp",
+                          planner="llm", llm=_PivotFirstLLM())
+    assert rep.planner == "llm"
+    assert set(rep.verified) == {f"P{i}" for i in range(1, 10)}, "same verified set — oracle unchanged"
+    verified_in_order = [h for h in rep.hops if h.status == VERIFIED]
+    # The LLM is handed {P6,P7,P8} first and must pick the pivot P7 (3 grants) before cashing out.
+    assert verified_in_order[0].playbook == "P7"
+    assert verified_in_order[0].proposed_by == "llm" and verified_in_order[0].order == 1
+    assert verified_in_order[0].hypothesis, "the planner's reason is recorded"
+
+
+@pytest.mark.asyncio
+async def test_llm_planner_falls_back_to_deterministic_on_junk():
+    eco = load_ecosystem(ECO)
+    rep = await run_chain(eco, ["miniapp:read", "miniapp:write"], breach_id="bp",
+                          planner="llm", llm=_JunkLLM())
+    # A useless LLM never crashes the chain and never gets credited: every hop falls back.
+    assert set(rep.verified) == {f"P{i}" for i in range(1, 10)}
+    assert all(h.proposed_by == "deterministic" for h in rep.hops)
+
+
+def test_planner_picks_only_from_the_reachable_frontier():
+    eco = load_ecosystem(ECO)
+    frontier = [e for e in eco.primitives if e.id in ("P6", "P7", "P8")]
+    choice = LLMChainPlanner(llm=_PivotFirstLLM()).choose(
+        frontier, {"miniapp:read", "miniapp:write"}, {}, [])
+    assert choice.playbook in {"P6", "P7", "P8"} and choice.proposed_by == "llm"
+    det = DeterministicChainPlanner().choose(frontier, set(), {}, [])
+    assert det.playbook == "P6" and det.proposed_by == "deterministic"  # lowest id
 
 
 def _dash() -> httpx.AsyncClient:

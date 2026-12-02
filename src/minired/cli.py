@@ -83,6 +83,8 @@ _ECO = "config/ecosystem/superapp.yaml"
 def chain(
     profile: str = typer.Argument(..., help="Path to a breach_profile YAML."),
     ecosystem: str = typer.Option(_ECO, help="Ecosystem trust model YAML."),
+    planner: str = typer.Option("deterministic", help="Hop planner: 'deterministic' or 'llm' "
+                                "(LLM proposes the order; the oracle still verifies each hop)."),
     root: str = ".",
 ):
     """Chained cross-system assessment: propagate one compromise, verify each hop."""
@@ -91,7 +93,9 @@ def chain(
     from .chain import run_chain_from_profile
     from .financial import fmt_vnd
 
-    rep = asyncio.run(run_chain_from_profile(Path(root) / profile, Path(root) / ecosystem))
+    rep = asyncio.run(run_chain_from_profile(Path(root) / profile, Path(root) / ecosystem,
+                                             planner=planner))
+    typer.echo(f"planner: {rep.planner}")
 
     def money(totals: dict) -> str:
         return ", ".join(f"{k}={fmt_vnd(v)}" for k, v in totals.items() if v) or "none"

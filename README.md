@@ -42,6 +42,10 @@ verified control ranking. The rationale and competitive research are in
 - **Chained what-if** (`minired/chain.py::chain_what_if`): greedy remediation ordering by
   realized VND removed per effort point, re-executing the whole chain so a control that
   blocks an early hop is credited for the downstream hops that then become unreachable.
+- **LLM chain planner** (`minired/chain_planner.py`): an optional LLM proposes the chain's
+  hop order (AI generates); the oracle still verifies each hop and capabilities are granted
+  only on a verified hop (code decides). Falls back to the deterministic planner with no
+  provider. Default stays deterministic.
 
 **Not implemented (do not claim):**
 - Primitives are **composed by capability, not chained into one hand-crafted exploit**;
@@ -69,6 +73,8 @@ report is written to `artifacts/whatif/report.json` and is also served at
 ```bash
 # Propagate one compromise across trust boundaries and verify each hop:
 conda run -n minired python -m minired.cli chain config/breach_profiles/junior_miniapp_dev.example.yaml
+# Let an LLM plan the hop order (AI generates); the oracle still verifies each hop:
+conda run -n minired python -m minired.cli chain config/breach_profiles/junior_miniapp_dev.example.yaml --planner llm
 # Greedy, cascade- and effort-aware remediation ordering on that chain:
 conda run -n minired python -m minired.cli chain-whatif config/breach_profiles/junior_miniapp_dev.example.yaml
 ```
@@ -77,6 +83,15 @@ grants merchant credentials and unlocks the rest. `chain-whatif` shows that two 
 (`server_side_price`, then `deeplink_tenant_check`) at total effort 2 take realized
 exposure to zero — the second one cheap but blocking six hops through the cascade. Also at
 `POST /api/chain/run` and `POST /api/chain/whatif`.
+
+**AI planner (AI generates, code decides).** With `--planner llm` (or `{"planner":"llm"}`
+on `POST /api/chain/run`, or the toggle on the console's `/chain` page), a provider-agnostic
+LLM observes the capabilities held and the reachable frontier and **proposes the next hop
+plus a one-line hypothesis** — prioritising a pivot that unlocks the rest. It only picks from
+the reachable frontier; the deterministic Policy Oracle still verifies every hop, and a hop
+grants capabilities only when verified, so the LLM cannot invent propagation. With no provider
+configured it falls back to the deterministic planner, so the loop never breaks. Configure a
+provider with `MINIRED_LLM_*` (see `.env.example`).
 
 The engine is **pluggable**: playbooks and their invariant checks self-register,
 routers auto-discover, and the planner/oracle are data-driven — **adding a playbook

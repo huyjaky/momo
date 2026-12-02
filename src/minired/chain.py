@@ -31,6 +31,7 @@ from sandbox_target.app.main import app as sandbox_app
 from sandbox_target.app.state import reset_state
 
 from .attacks import ATTACKS
+from .chain_planner import get_chain_planner
 from .config_loader import load_breach_profile, read_structured
 from .contracts import FinancialImpact, ImpactKind, Invariant
 from .ecosystem import Ecosystem, load_ecosystem
@@ -68,6 +69,9 @@ class HopResult(BaseModel):
     grant_basis: str = "observed"
     depends_on_modeled: bool = False
     impact: FinancialImpact = Field(default_factory=FinancialImpact)
+    proposed_by: str = "deterministic"            # who chose this hop: "llm" | "deterministic"
+    hypothesis: str = ""                          # the planner's one-line reason for the hop
+    order: int = 0                                # 1-based execution order (0 for unreachable)
 
 
 class ChainReport(BaseModel):
@@ -78,6 +82,7 @@ class ChainReport(BaseModel):
     modeled_impact: FinancialImpact = Field(default_factory=FinancialImpact)    # modeled-path hops
     boundaries_crossed: list[str] = Field(default_factory=list)
     affected: dict[str, list[str]] = Field(default_factory=dict)
+    planner: str = "deterministic"               # which planner drove hop selection
     notes: list[str] = Field(default_factory=list)
 
     @property
@@ -105,16 +110,22 @@ async def run_chain(
     breach_id: str = "chain",
     control_ids: Optional[Iterable[str]] = None,
     app=None,
+    planner: Optional[str] = None,
+    llm=None,
 ) -> ChainReport:
-    """Reset once, then propagate: run each reachable primitive, verify it, and only a
-    verified hop grants new capabilities. Returns the chained blast-radius report."""
+    """Reset once, then propagate: at each step a planner picks the next reachable primitive,
+    the oracle verifies it, and only a verified hop grants new capabilities. ``planner="llm"``
+    lets an LLM choose the order (AI generates), the oracle still adjudicates (code decides);
+    the default planner is deterministic. Returns the chained blast-radius report."""
     app = app or sandbox_app
+    chooser = get_chain_planner(planner, llm=llm)
     targets = _targets()
     caps = set(start_capabilities)
     tainted: set[str] = set()                    # capabilities whose provenance includes a modeled grant
     remaining = {p.id: p for p in ecosystem.primitives if p.id in ATTACKS}
     hops: list[HopResult] = []
     obs_items, mod_items = [], []
+    step = 0
 
     with control_plane.applied(list(control_ids) if control_ids is not None else control_plane.active()):
         reset_state()
@@ -122,38 +133,44 @@ async def run_chain(
             frontier = [p for p in remaining.values() if set(p.requires) <= caps]
             if not frontier:
                 break
-            frontier.sort(key=lambda p: p.id)
-            for edge in frontier:
-                pb = edge.id
-                del remaining[pb]
-                needed = [c for c in edge.requires if c not in start_capabilities]
-                enablers = [h.playbook for h in hops
-                            if h.status == VERIFIED and set(h.granted) & set(needed)]
-                depends_modeled = any(c in tainted for c in edge.requires)
-                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                             base_url="http://sandbox", timeout=10) as client:
-                    proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
-                    confirmed, violated, impact = await _run_primitive(pb, proxy, targets.get(pb, []))
-                granted = list(edge.grants) if confirmed else []
-                hops.append(HopResult(
-                    playbook=pb, boundary=edge.boundary,
-                    status=VERIFIED if confirmed else BLOCKED,
-                    invariants_violated=violated, requires=list(edge.requires),
-                    enabled_by=sorted(enablers), granted=granted,
-                    grant_basis=edge.grant_basis, depends_on_modeled=depends_modeled,
-                    impact=impact,
-                ))
-                bucket = mod_items if depends_modeled else obs_items
-                bucket += prefixed(impact, pb)
-                if confirmed:
-                    caps |= set(edge.grants)
-                    if edge.grant_basis == "modeled" or depends_modeled:
-                        tainted |= set(edge.grants)
+            # AI generates: the planner picks ONE hop from the reachable frontier (and why).
+            choice = chooser.choose(frontier, caps, targets,
+                                    [h.playbook for h in hops if h.status == VERIFIED])
+            edge = remaining.pop(choice.playbook)
+            step += 1
+            needed = [c for c in edge.requires if c not in start_capabilities]
+            enablers = [h.playbook for h in hops
+                        if h.status == VERIFIED and set(h.granted) & set(needed)]
+            depends_modeled = any(c in tainted for c in edge.requires)
+            # code decides: the deterministic oracle verifies the hop.
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://sandbox", timeout=10) as client:
+                proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
+                confirmed, violated, impact = await _run_primitive(edge.id, proxy, targets.get(edge.id, []))
+            granted = list(edge.grants) if confirmed else []
+            hops.append(HopResult(
+                playbook=edge.id, boundary=edge.boundary,
+                status=VERIFIED if confirmed else BLOCKED,
+                invariants_violated=violated, requires=list(edge.requires),
+                enabled_by=sorted(enablers), granted=granted,
+                grant_basis=edge.grant_basis, depends_on_modeled=depends_modeled,
+                impact=impact, proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
+                order=step,
+            ))
+            bucket = mod_items if depends_modeled else obs_items
+            bucket += prefixed(impact, edge.id)
+            if confirmed:
+                caps |= set(edge.grants)
+                if edge.grant_basis == "modeled" or depends_modeled:
+                    tainted |= set(edge.grants)
 
     for pid, edge in remaining.items():
         hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNREACHABLE,
                               requires=list(edge.requires)))
-    hops.sort(key=lambda h: ({VERIFIED: 0, BLOCKED: 1, UNREACHABLE: 2}[h.status], h.playbook))
+    # Verified/blocked hops keep their execution order (the path the planner drove);
+    # unreachable hops trail, by id.
+    hops.sort(key=lambda h: ({VERIFIED: 0, BLOCKED: 1, UNREACHABLE: 2}[h.status],
+                             h.order or 999, h.playbook))
 
     observed, modeled = summarize(obs_items), summarize(mod_items)
     affected: dict[str, set[str]] = {}
@@ -171,11 +188,16 @@ async def run_chain(
         notes.append("Modeled-path hops rely on an assumed propagation edge from the ecosystem "
                      "model (grant_basis: modeled); their exploitation is still oracle-verified, "
                      "but the propagation itself is not. Their impact is reported separately.")
+    if any(h.proposed_by == "llm" for h in hops):
+        notes.append("Hop order was proposed by an LLM planner (AI generates); every hop is still "
+                     "verified by the deterministic oracle and grants capabilities only when "
+                     "verified (code decides).")
     return ChainReport(
         breach_id=breach_id, start_capabilities=sorted(caps),
         hops=hops, observed_impact=observed, modeled_impact=modeled,
         boundaries_crossed=sorted({h.boundary for h in hops if h.status == VERIFIED and h.boundary}),
         affected={k: sorted(v) for k, v in sorted(affected.items())},
+        planner=chooser.name,
         notes=notes,
     )
 
@@ -280,8 +302,10 @@ async def run_chain_from_profile(
     ecosystem_path: str | Path,
     control_ids: Optional[Iterable[str]] = None,
     app=None,
+    planner: Optional[str] = None,
+    llm=None,
 ) -> ChainReport:
     profile = load_breach_profile(profile_path)
     eco = load_ecosystem(ecosystem_path)
     return await run_chain(eco, profile.granted_scopes, breach_id=profile.id,
-                           control_ids=control_ids, app=app)
+                           control_ids=control_ids, app=app, planner=planner, llm=llm)

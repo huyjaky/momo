@@ -210,6 +210,7 @@ ECOSYSTEM = REPO_ROOT / "config" / "ecosystem" / "superapp.yaml"
 
 class ChainIn(BaseModel):
     profile: str                         # repo-relative path to a breach_profile YAML
+    planner: str | None = None           # "llm" lets an LLM propose hop order; default deterministic
 
 
 def _resolve_profile(rel: str) -> Path:
@@ -234,10 +235,13 @@ def api_chain_profiles() -> list[dict[str, Any]]:
 
 @app.post("/api/chain/run")
 async def api_chain_run(body: ChainIn) -> dict[str, Any]:
-    """Chained cross-system assessment -> blast-radius report (observed + modeled paths)."""
+    """Chained cross-system assessment -> blast-radius report (observed + modeled paths).
+
+    ``planner="llm"`` lets a configured LLM propose the hop order (it falls back to the
+    deterministic planner when no provider is available); the oracle still verifies each hop."""
     profile = _resolve_profile(body.profile)
     async with _RUN_LOCK:
-        rep = await run_chain_from_profile(profile, ECOSYSTEM)
+        rep = await run_chain_from_profile(profile, ECOSYSTEM, planner=body.planner)
     return rep.model_dump(mode="json")
 
 

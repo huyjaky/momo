@@ -546,6 +546,19 @@ Chỉ **2 control, tổng effort 2**, realized exposure về 0. Control thứ ha
 7. **Component tạo complexity không tạo value:** AD/RCA/benchmark, `momo_sim` monitor song song, multi-provider LLM (giữ nhưng không quảng bá), `orchestration/topology.yaml` multi-agent (là quy trình build, không phải tính năng sản phẩm).
 8. **Thay đổi tối thiểu để đủ khác biệt:** P0.1–P0.5 — một trang báo cáo VNĐ theo loại + bảng "bật control X giảm Y VNĐ", chạy thật trên sandbox, kèm limitation nói thẳng.
 
+### Wave 3 (AI centerpiece — LLM Chain Planner, nhánh `feat/financial-exposure`)
+
+Theo phản biện của team: với cuộc thi *AI Powered*, không được để AI là optional. Wave 3 đưa AI vào **đúng trung tâm của vòng lặp tấn công** mà vẫn giữ "AI sinh ra, code phán quyết".
+
+`minired/chain_planner.py`: mỗi bước của chuỗi, planner nhận capability đang có + frontier reachable và **chọn hop tiếp theo + nêu giả thuyết vì sao nó đẩy compromise đi xa** (ưu tiên pivot mở khóa phần còn lại).
+- **AI generates:** `LLMChainPlanner` (provider-agnostic qua `minired.llm`) đề xuất thứ tự hop. Nó chỉ được chọn trong frontier reachable; chọn ngoài frontier hoặc trả rác → bị loại, fallback về `DeterministicChainPlanner`. Không có provider → fallback, vòng lặp không bao giờ gãy (giống `LLMExploitAgent`).
+- **Code decides:** Policy Oracle tất định vẫn verify từng hop; capability chỉ được cấp khi hop verified theo model. LLM **không thể bịa lan truyền** — nó chỉ định hướng và kể chuyện, bằng chứng là của code.
+- Mỗi hop ghi `proposed_by` (`llm`/`deterministic`), `hypothesis`, `order`. UI `/chain` có toggle planner, badge "AI pick" + câu hypothesis trên hop do AI chọn; CLI `chain --planner llm`; API `POST /api/chain/run {"planner":"llm"}`.
+
+**Giá trị thể hiện** (test `test_llm_planner_drives_hop_order_oracle_still_verifies`): với junior-dev, frontier đầu là {P6, P7, P8}; LLM chọn **P7 trước** (pivot, 3 grants) thay vì P6 theo id — AI tái sắp xếp có chủ đích, còn tập hop verified và số tiền vẫn do oracle quyết định, không đổi.
+
+**Giới hạn phải nói thẳng:** AI điều phối *lựa chọn và thứ tự* trong tập reachable, chưa tự sinh payload mới hay khám phá lỗ hổng chưa biết; đây là *planning có kiểm chứng*, không phải *autonomous discovery*. Benchmark AI-vs-deterministic (Full-Chain Discovery Rate, Time-to-Verified, chi phí) thuộc P1/P2.
+
 ---
 
 ## Phụ lục — những gì đã kiểm và chưa kiểm

@@ -10,7 +10,9 @@ returns. Findings are never faked here.
   the raised finding with its status badge, and retest to certify `fixed` / `chưa`.
 - **Chain** (`/chain`) — propagate one assumed compromise across trust boundaries as a departures
   board; each hop is verified by the oracle and only a verified hop grants scopes to the next. Shows
-  observed vs modeled financial impact and a cascade-aware what-if remediation ranking.
+  observed vs modeled financial impact and a cascade-aware what-if remediation ranking. A planner
+  toggle lets an LLM propose the hop order (AI generates) while the oracle still verifies each hop;
+  AI-chosen hops carry an "AI pick" badge and the planner's hypothesis.
 - **What-if** (`/whatif`) — enable each control alone, re-execute the scenario, and rank controls by
   the verified exposure they remove.
 - **Campaigns** (`/campaigns`) — run any of the nine campaigns and see the confirmed finding
