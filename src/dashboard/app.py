@@ -26,6 +26,7 @@ from minired.config_loader import read_structured
 from minired.contracts import CampaignConfig
 from minired.orchestrator import CampaignOrchestrator
 from minired.sentinel import Sentinel
+from minired.chain import chain_what_if, run_chain_from_profile
 from minired.whatif import what_if
 from sandbox_target.app.events import BUS
 
@@ -202,6 +203,51 @@ async def api_whatif(body: WhatIfIn) -> dict[str, Any]:
     except (KeyError, ValueError) as exc:  # unknown playbook / control id
         raise HTTPException(400, str(exc)) from exc
     return report.model_dump(mode="json")
+
+
+ECOSYSTEM = REPO_ROOT / "config" / "ecosystem" / "superapp.yaml"
+
+
+class ChainIn(BaseModel):
+    profile: str                         # repo-relative path to a breach_profile YAML
+
+
+def _resolve_profile(rel: str) -> Path:
+    # Trust boundary: only a YAML actually under config/breach_profiles/ (blocks traversal).
+    requested = (REPO_ROOT / rel).resolve()
+    allowed = {p.resolve() for p in (REPO_ROOT / "config" / "breach_profiles").glob("*.yaml")}
+    if requested not in allowed:
+        raise HTTPException(400, f"unknown breach profile: {rel}")
+    return requested
+
+
+@app.get("/api/chain/profiles")
+def api_chain_profiles() -> list[dict[str, Any]]:
+    """Breach profiles available to drive a chained assessment."""
+    out = []
+    for fp in sorted((REPO_ROOT / "config" / "breach_profiles").glob("*.yaml")):
+        data = read_structured(fp) or {}
+        out.append({"profile": f"config/breach_profiles/{fp.name}",
+                    "id": data.get("id", fp.stem), "role": data.get("role", "")})
+    return out
+
+
+@app.post("/api/chain/run")
+async def api_chain_run(body: ChainIn) -> dict[str, Any]:
+    """Chained cross-system assessment -> blast-radius report (observed + modeled paths)."""
+    profile = _resolve_profile(body.profile)
+    async with _RUN_LOCK:
+        rep = await run_chain_from_profile(profile, ECOSYSTEM)
+    return rep.model_dump(mode="json")
+
+
+@app.post("/api/chain/whatif")
+async def api_chain_whatif(body: ChainIn) -> dict[str, Any]:
+    """Greedy, cascade- and effort-aware remediation ordering on the chained scenario."""
+    profile = _resolve_profile(body.profile)
+    async with _RUN_LOCK:
+        rep = await chain_what_if(profile, ECOSYSTEM)
+    return rep.model_dump(mode="json")
 
 
 @app.get("/api/benchmark")

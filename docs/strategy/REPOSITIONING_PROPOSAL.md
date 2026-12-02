@@ -482,9 +482,38 @@ Kết quả `whatif` trên toàn bộ P1–P9 (sandbox, observed):
 - **Bật cả 9 control:** 0 confirmed, exposure 0.
 
 Giới hạn vẫn giữ nguyên:
-- Mỗi control sửa đúng một lỗ hổng seeded, nên ranking chứng minh *phương pháp đo*, chưa phải kết quả tối ưu hóa.
-- Các primitive chưa được nối thành chuỗi.
+- Mỗi control sửa đúng một lỗ hổng seeded.
 - Chưa có UI cho what-if (thuộc P1).
+
+### Wave 2 (§4 — Cross-System Lateral Movement + Chained What-if, nhánh `feat/financial-exposure`)
+
+Đã bổ sung lớp **chuỗi** để hiện thực §4.1–§4.4. Test suite: 105 passed.
+
+**Ecosystem trust model** (`config/ecosystem/superapp.yaml`, loader `minired/ecosystem.py`): mỗi primitive khai báo `requires` / `grants` (quyền cần có và quyền giành được sau khi hop được verified), kèm `grant_basis`:
+- `observed` — sandbox trả thẳng quyền đó.
+- `modeled` — một giả định về hệ thật (vd "payload merchant bị lộ chứa credential vận hành"). Việc khai thác vẫn được **thực thi và oracle verify**, nhưng cạnh lan truyền thì không — mọi hop đi qua cạnh modeled bị gắn cờ `depends_on_modeled` và tác động của nó được báo cáo riêng thành *modeled-path*.
+
+**Chained runner** (`minired/chain.py`): reset **một lần**, rồi chạy các primitive theo thứ tự lan truyền capability trên cùng một target. Một hop chỉ reachable khi quyền nó cần đã có sẵn hoặc do một hop **đã verified** trước đó cấp. Verdict từng hop vẫn là Policy Oracle; tiền từng hop là delta before/after của riêng hop đó. Phân loại hop: `verified` / `blocked` (control chặn) / `unreachable`.
+
+**Hai breach profile → hai câu chuyện:**
+- `bp-junior-miniapp-dev` (chỉ có scope mini-app): P7 (deeplink hijack) là **pivot** — reachable từ chính scope của dev, giành `merchant:tenantB:credentials`, từ đó mở khóa toàn bộ 9 hop. Observed-path: 999.999 VND (P6). Modeled-path: 50.000 + 699.999 + 1.000.000 locked + 23.000.000 potential.
+- `bp-merchant-ops-tenantB` (có merchant credentials, không có scope mini-app): verify thẳng P1/P4/P5/P9, nhưng P6/P7/P8 **unreachable** vì không có scope mini-app — reachability được *chứng minh*, không phải *tường thuật*.
+
+**Chained what-if (§4.4)** (`minired/chain.py::chain_what_if`, lệnh `chain-whatif`): greedy theo **realized VND giảm được trên mỗi điểm effort**, đo bằng cách **chạy lại toàn chuỗi**, nên một control chặn hop sớm được ghi công cho cả các hop phía sau trở nên unreachable (hiệu ứng **cascade**). Kết quả trên junior-dev:
+
+| # | Control | Effort (cộng dồn) | Realized giảm | Chặn hop |
+|---|---|---|---|---|
+| 1 | `server_side_price` | 1 (1) | 999.999 VND | P6 |
+| 2 | `deeplink_tenant_check` | 1 (2) | 749.999 VND | P1, P3, P4, P5, P7, P9 |
+
+Chỉ **2 control, tổng effort 2**, realized exposure về 0. Control thứ hai rẻ (effort S) nhưng chặn 6 hop nhờ cascade — đây chính là giá trị mà bảng flat per-control ở Wave 1 không thể hiện được.
+
+**Giới hạn phải nói thẳng khi pitch:**
+- Các primitive được **ghép theo capability**, không phải một exploit đa tầng viết tay: chứng minh *verified reachability*, không phải *autonomous discovery*.
+- Phần lớn chuỗi junior-dev là **modeled-path** (phụ thuộc giả định P7 lộ credential). Con số modeled phải trình bày tách khỏi observed, đúng như báo cáo đang làm.
+- Mỗi control vẫn sửa một lỗ hổng; cascade đến từ lan truyền capability, không phải một control sửa nhiều bug.
+- `effort` (S/M/L) là ước lượng do team nhập, không phải dữ liệu đo được.
+- Ranking gộp unauthorized_transfer + financial_loss (cả observed lẫn modeled) để xếp thứ tự; observed và modeled vẫn hiển thị riêng.
 
 ### P1 — nếu đủ nguồn lực
 

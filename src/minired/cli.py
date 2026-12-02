@@ -76,6 +76,74 @@ def whatif(
     typer.echo(f"artifacts -> {out / 'report.json'}")
 
 
+_ECO = "config/ecosystem/superapp.yaml"
+
+
+@app.command()
+def chain(
+    profile: str = typer.Argument(..., help="Path to a breach_profile YAML."),
+    ecosystem: str = typer.Option(_ECO, help="Ecosystem trust model YAML."),
+    root: str = ".",
+):
+    """Chained cross-system assessment: propagate one compromise, verify each hop."""
+    import asyncio
+
+    from .chain import run_chain_from_profile
+    from .financial import fmt_vnd
+
+    rep = asyncio.run(run_chain_from_profile(Path(root) / profile, Path(root) / ecosystem))
+
+    def money(totals: dict) -> str:
+        return ", ".join(f"{k}={fmt_vnd(v)}" for k, v in totals.items() if v) or "none"
+
+    typer.echo(f"Breach: {rep.breach_id}   verified hops: {', '.join(rep.verified) or '-'}")
+    for h in rep.hops:
+        flag = " [modeled path]" if h.depends_on_modeled else ""
+        by = f"  <- {', '.join(h.enabled_by)}" if h.enabled_by else ""
+        gr = f"  grants {', '.join(h.granted)}" if h.granted else ""
+        typer.echo(f"  [{h.status:11}] {h.playbook} {h.boundary}{by}{gr}{flag}")
+    typer.echo(f"observed-path impact: {money(rep.observed_impact.totals_vnd)}")
+    typer.echo(f"modeled-path impact:  {money(rep.modeled_impact.totals_vnd)}  (assumed propagation)")
+    for cat, names in rep.affected.items():
+        typer.echo(f"affected {cat}: {', '.join(names)}")
+
+    out = Path(root) / "artifacts" / "chain"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{rep.breach_id}.json").write_text(rep.model_dump_json(indent=2), encoding="utf-8")
+    typer.echo(f"artifacts -> {out / (rep.breach_id + '.json')}")
+
+
+@app.command("chain-whatif")
+def chain_whatif(
+    profile: str = typer.Argument(..., help="Path to a breach_profile YAML."),
+    ecosystem: str = typer.Option(_ECO, help="Ecosystem trust model YAML."),
+    root: str = ".",
+):
+    """Greedy remediation ordering on the chained scenario (cascade- and effort-aware)."""
+    import asyncio
+
+    from .chain import chain_what_if
+    from .financial import fmt_vnd
+
+    rep = asyncio.run(chain_what_if(Path(root) / profile, Path(root) / ecosystem))
+    typer.echo(f"Breach: {rep.breach_id}")
+    typer.echo(f"Baseline: {rep.baseline['verified_hops']} verified hops | "
+               f"realized {fmt_vnd(rep.baseline['realized_vnd'])}")
+    typer.echo("Greedy remediation order (most realized VND removed per effort point, chain re-run):")
+    cum = 0
+    for i, s in enumerate(rep.greedy, 1):
+        cum += s.effort
+        typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
+                   f"removes {fmt_vnd(s.realized_removed_vnd)}  blocks: {', '.join(s.hops_blocked) or '-'}")
+    typer.echo(f"Residual with all controls: realized {fmt_vnd(rep.residual_all['realized_vnd'])}, "
+               f"{rep.residual_all['verified_hops']} verified hops")
+
+    out = Path(root) / "artifacts" / "chain"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{rep.breach_id}-whatif.json").write_text(rep.model_dump_json(indent=2), encoding="utf-8")
+    typer.echo(f"artifacts -> {out / (rep.breach_id + '-whatif.json')}")
+
+
 @app.command()
 def dashboard(
     port: int = typer.Option(8050, envvar="MINIRED_DASHBOARD_PORT", help="Port to serve on."),

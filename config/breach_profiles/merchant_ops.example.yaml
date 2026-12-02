@@ -1,0 +1,19 @@
+# Breach profile (assume-breach plugin contract) — a second starting point.
+# MiniRed assumes this identity was already phished; it does NOT test phishing.
+id: bp-merchant-ops-tenantB
+role: merchant_operations_staff
+description: >
+  An operations staff account of merchant tenant B whose session was compromised via
+  social engineering. Starts with merchant ops rights (refunds, holds, webhook config)
+  but no mini-app developer access.
+granted_scopes:
+  - merchant:tenantB:credentials
+  - wallet:refund
+  - payments:hold
+identity:
+  user_id: ops_2041
+  tenant: tenantB
+  token: "SYNTHETIC_OPS_TOKEN_do_not_use_real"
+assumptions:
+  - Attacker holds a valid merchant-ops session for tenant B.
+  - No mini-app developer scopes; reachability beyond ops rights must be proven.

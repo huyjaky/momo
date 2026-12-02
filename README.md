@@ -34,13 +34,26 @@ verified control ranking. The rationale and competitive research are in
 - `conda run -n minired python -m pytest tests/ -q` → **99 passed**
 - Every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…` plus the observed VND.
 
+- **Cross-system chained assessment** (`minired/chain.py`, `minired/ecosystem.py`): an
+  ecosystem trust model declares what each primitive `requires` and `grants`. A chain
+  resets once, then runs primitives in capability order — a hop is reachable only when an
+  earlier **verified** hop granted its scopes. Impact is attributed per hop, and any hop
+  reached through a `modeled` propagation edge is reported separately from `observed` ones.
+- **Chained what-if** (`minired/chain.py::chain_what_if`): greedy remediation ordering by
+  realized VND removed per effort point, re-executing the whole chain so a control that
+  blocks an early hop is credited for the downstream hops that then become unreachable.
+
 **Not implemented (do not claim):**
-- Primitives are **not chained** into one multi-hop path; each one resets the sandbox.
-- The planner is rule-based, not autonomous.
-- The LLM exploit agent is an optional one-request-per-step prototype.
-- There is no P10.
-- The P2 assistant only records `transfer_money` and does not debit a wallet, which
-  is why P2 is reported as *potential* exposure.
+- Primitives are **composed by capability, not chained into one hand-crafted exploit**;
+  this proves verified reachability, not autonomous discovery.
+- Much of the junior-dev chain is **modeled-path** (it assumes the leaked merchant payload
+  carries ops credentials); modeled impact is reported apart from observed impact.
+- Each control fixes exactly one seeded vulnerability; the cascade comes from capability
+  propagation, not one control fixing several bugs. `effort` (S/M/L) is a team estimate.
+- The planner is rule-based, not autonomous; the LLM exploit agent is an optional
+  one-request-per-step prototype. There is no P10.
+- The P2 assistant only records `transfer_money` and does not debit a wallet, which is
+  why P2 is reported as *potential* exposure.
 
 ### Verified what-if (the headline demo)
 ```bash
@@ -51,6 +64,19 @@ The command prints the baseline exposure, then each control ranked by the realiz
 VND it removed (re-executed), then the residual with all controls enabled. The full
 report is written to `artifacts/whatif/report.json` and is also served at
 `POST /api/whatif` on the dashboard.
+
+### Cross-system chain + chained what-if (the §4 flagship)
+```bash
+# Propagate one compromise across trust boundaries and verify each hop:
+conda run -n minired python -m minired.cli chain config/breach_profiles/junior_miniapp_dev.example.yaml
+# Greedy, cascade- and effort-aware remediation ordering on that chain:
+conda run -n minired python -m minired.cli chain-whatif config/breach_profiles/junior_miniapp_dev.example.yaml
+```
+From the junior mini-app developer foothold, the deeplink hijack (P7) is the pivot that
+grants merchant credentials and unlocks the rest. `chain-whatif` shows that two controls
+(`server_side_price`, then `deeplink_tenant_check`) at total effort 2 take realized
+exposure to zero — the second one cheap but blocking six hops through the cascade. Also at
+`POST /api/chain/run` and `POST /api/chain/whatif`.
 
 The engine is **pluggable**: playbooks and their invariant checks self-register,
 routers auto-discover, and the planner/oracle are data-driven — **adding a playbook
