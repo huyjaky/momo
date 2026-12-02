@@ -3,12 +3,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Gauge, ArrowsClockwise, ListChecks, ChartBar } from "@phosphor-icons/react";
+import { Gauge, ArrowsClockwise, ListChecks, ChartBar, TreeStructure, Prohibit } from "@phosphor-icons/react";
 import type { Icon } from "@phosphor-icons/react";
 import { API_BASE, getCampaigns } from "@/lib/api";
 
 const NAV: { href: string; label: string; icon: Icon }[] = [
   { href: "/", label: "Overview", icon: Gauge },
+  { href: "/chain", label: "Chain", icon: TreeStructure },
+  { href: "/whatif", label: "What-if", icon: Prohibit },
   { href: "/loop", label: "Loop", icon: ArrowsClockwise },
   { href: "/campaigns", label: "Campaigns", icon: ListChecks },
   { href: "/benchmark", label: "Benchmark", icon: ChartBar },

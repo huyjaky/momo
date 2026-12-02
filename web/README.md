@@ -8,8 +8,13 @@ returns. Findings are never faked here.
   and the nine-playbook roster.
 - **Loop** (`/loop`) — the closed loop: trigger a playbook, watch the live anomaly feed (SSE), read
   the raised finding with its status badge, and retest to certify `fixed` / `chưa`.
+- **Chain** (`/chain`) — propagate one assumed compromise across trust boundaries as a departures
+  board; each hop is verified by the oracle and only a verified hop grants scopes to the next. Shows
+  observed vs modeled financial impact and a cascade-aware what-if remediation ranking.
+- **What-if** (`/whatif`) — enable each control alone, re-execute the scenario, and rank controls by
+  the verified exposure they remove.
 - **Campaigns** (`/campaigns`) — run any of the nine campaigns and see the confirmed finding
-  (verdict, invariant, PoC cURL).
+  (verdict, invariant, observed financial impact in VND, PoC cURL).
 - **Benchmark** (`/benchmark`) — AD + RCA comparison tables and charts from `/api/benchmark.json`.
 
 ## Stack
@@ -26,9 +31,6 @@ conda run -n minired python -m dashboard
 # or:  conda run -n minired uvicorn dashboard.app:app --host 127.0.0.1 --port 8050
 ```
 
-The backend ships CORS for the Next dev origins (`http://localhost:3000`, `http://127.0.0.1:3000`).
-Override the allowed origins with `MINIRED_CORS_ORIGINS` (comma-separated, or `*`).
-
 **2. Start the frontend** (from `web/`):
 
 ```bash
@@ -36,12 +38,13 @@ npm install
 npm run dev          # http://localhost:3000
 ```
 
-By default the UI talks to `http://127.0.0.1:8050`. To point it elsewhere, copy the example env and
-edit it:
-
-```bash
-cp .env.local.example .env.local   # sets NEXT_PUBLIC_API_BASE
-```
+By default the console calls the backend **same-origin** at `/api/*`, and Next proxies that to the
+engine (see the `rewrites` in `next.config.ts`). That means no CORS is needed and the browser never
+makes a cross-origin request. Point the proxy at a different backend with `MINIRED_API_PROXY`
+(default `http://127.0.0.1:8050`). To bypass the proxy and call a backend origin directly, set
+`NEXT_PUBLIC_API_BASE` — then the backend must allow that origin via `MINIRED_CORS_ORIGINS`
+(the backend still ships CORS for the dev origins for this case). The rewrite applies in both
+`npm run dev` and `npm run start`.
 
 ## Build & lint
 

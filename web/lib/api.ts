@@ -2,9 +2,10 @@
 // the request plumbing, and the shapes the engine actually returns. Findings
 // are never faked here: every value comes from a real endpoint.
 
-export const API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8050"
-).replace(/\/+$/, "");
+// Default to same-origin: calls hit /api/* on the Next server, which proxies them to the
+// backend (see next.config.ts rewrites) — no CORS needed. Set NEXT_PUBLIC_API_BASE to call
+// a backend origin directly instead (then the backend must allow this origin via CORS).
+export const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "").replace(/\/+$/, "");
 
 // ── shapes ──────────────────────────────────────────────────────────────────
 export interface Campaign {
@@ -15,6 +16,29 @@ export interface Campaign {
 
 export type Verdict = "CONFIRMED" | "PLAUSIBLE" | "FAILED" | string;
 export type Severity = "critical" | "high" | "medium" | "low" | "info" | string;
+
+// ── financial exposure (observed in the synthetic sandbox) ───────────────────
+export type ImpactKind =
+  | "unauthorized_transfer"
+  | "financial_loss"
+  | "locked_funds"
+  | "potential_exposure"
+  | "data_exposure";
+
+export interface ImpactItem {
+  kind: ImpactKind;
+  amount_vnd: number;
+  asset_key: string;
+  invariant_id: string;
+  entities: Record<string, string[]>;
+  detail: string;
+}
+
+export interface FinancialImpact {
+  items: ImpactItem[];
+  totals_vnd: Record<string, number>;
+  affected: Record<string, string[]>;
+}
 
 export interface Finding {
   id: string;
@@ -28,8 +52,23 @@ export interface Finding {
   poc_curl: string[];
   evidence: Record<string, unknown>;
   remediation: string;
+  boundaries_crossed?: string[];
+  financial_impact?: FinancialImpact | null;
   created_at?: string;
 }
+
+// VND grouped the Vietnamese way: 2500000 -> "2.500.000 ₫".
+export function fmtVnd(amount: number): string {
+  return amount.toLocaleString("vi-VN") + " ₫";
+}
+
+export const IMPACT_LABEL: Record<ImpactKind, string> = {
+  unauthorized_transfer: "Unauthorized transfer",
+  financial_loss: "Financial loss",
+  locked_funds: "Locked funds",
+  potential_exposure: "Potential exposure",
+  data_exposure: "Data exposure",
+};
 
 export interface CampaignState {
   campaign: string;
@@ -106,6 +145,93 @@ export interface Benchmark {
   leaderboard?: string;
 }
 
+// ── what-if remediation (per-control, single-primitive) ──────────────────────
+export interface ControlResult {
+  control: string;
+  fixes_playbook: string;
+  description: string;
+  exposure_vnd: Record<string, number>;
+  reduction_vnd: Record<string, number>;
+  paths_blocked: string[];
+  data_exposures_removed: number;
+}
+
+export interface PrimitiveResult {
+  playbook: string;
+  confirmed: boolean;
+  invariants_violated: string[];
+  totals_vnd: Record<string, number>;
+}
+
+export interface ScenarioRun {
+  controls: string[];
+  primitives: PrimitiveResult[];
+  impact: FinancialImpact;
+}
+
+export interface WhatIfReport {
+  scenario: string[];
+  baseline: ScenarioRun;
+  controls: ControlResult[];
+  combined: ScenarioRun;
+  notes: string[];
+  generated_at?: string;
+}
+
+// ── cross-system chained assessment ──────────────────────────────────────────
+export type HopStatus = "verified" | "blocked" | "unreachable" | string;
+
+export interface HopResult {
+  playbook: string;
+  boundary: string;
+  status: HopStatus;
+  invariants_violated: string[];
+  requires: string[];
+  enabled_by: string[];
+  granted: string[];
+  grant_basis: string;
+  depends_on_modeled: boolean;
+  impact: FinancialImpact;
+}
+
+export interface ChainReport {
+  breach_id: string;
+  start_capabilities: string[];
+  hops: HopResult[];
+  observed_impact: FinancialImpact;
+  modeled_impact: FinancialImpact;
+  boundaries_crossed: string[];
+  affected: Record<string, string[]>;
+  notes: string[];
+}
+
+export interface ControlStep {
+  control: string;
+  effort: number;
+  realized_removed_vnd: number;
+  hops_blocked: string[];
+  residual: {
+    verified_hops: number;
+    observed_vnd: Record<string, number>;
+    modeled_vnd: Record<string, number>;
+    realized_vnd: number;
+  };
+}
+
+export interface ChainWhatIf {
+  breach_id: string;
+  baseline: ControlStep["residual"];
+  greedy: ControlStep[];
+  residual_all: ControlStep["residual"];
+  notes: string[];
+}
+
+export interface ChainProfile {
+  profile: string;
+  id: string;
+  role: string;
+}
+
 // ── plumbing ─────────────────────────────────────────────────────────────────
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -161,3 +287,17 @@ export const getSentinelFindings = () => request<SentinelFinding[]>("/api/sentin
 export const getBenchmark = () => request<Benchmark>("/api/benchmark.json");
 
 export const sentinelEventsUrl = () => `${API_BASE}/api/sentinel/events`;
+
+export const runWhatIf = (playbooks?: string[], controls?: string[]) =>
+  request<WhatIfReport>("/api/whatif", {
+    method: "POST",
+    body: JSON.stringify({ playbooks: playbooks ?? null, controls: controls ?? null }),
+  });
+
+export const getChainProfiles = () => request<ChainProfile[]>("/api/chain/profiles");
+
+export const runChain = (profile: string) =>
+  request<ChainReport>("/api/chain/run", { method: "POST", body: JSON.stringify({ profile }) });
+
+export const runChainWhatIf = (profile: string) =>
+  request<ChainWhatIf>("/api/chain/whatif", { method: "POST", body: JSON.stringify({ profile }) });

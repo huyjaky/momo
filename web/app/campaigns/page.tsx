@@ -14,6 +14,7 @@ import { Button } from "@/components/ui";
 import { VerdictBadge, SeverityTag } from "@/components/StatusBadge";
 import { AsyncState } from "@/components/AsyncState";
 import { CodeBlock } from "@/components/CodeBlock";
+import { ImpactTotals, AffectedEntities, hasMoney } from "@/components/Impact";
 
 function FindingView({ f }: { f: Finding }) {
   const poc = (f.poc_curl ?? []).join("\n");
@@ -33,6 +34,23 @@ function FindingView({ f }: { f: Finding }) {
       {f.invariant_violated ? (
         <div className="mt-1 text-[13px] text-fg-muted">
           invariant <span className="font-mono text-iris-300">{f.invariant_violated}</span>
+        </div>
+      ) : null}
+
+      {f.financial_impact &&
+      (hasMoney(f.financial_impact.totals_vnd) || f.financial_impact.items.length > 0) ? (
+        <div className="mt-3.5 rounded-lg border border-line bg-ink-900/40 p-3.5">
+          <div className="mb-2.5 text-[12px] uppercase tracking-wide text-fg-dim">
+            Observed financial impact
+          </div>
+          <ImpactTotals
+            totals={f.financial_impact.totals_vnd}
+            dataExposures={f.financial_impact.items.filter((i) => i.kind === "data_exposure").length}
+            compact
+          />
+          <div className="mt-3">
+            <AffectedEntities affected={f.financial_impact.affected} />
+          </div>
         </div>
       ) : null}
 
