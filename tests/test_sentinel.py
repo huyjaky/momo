@@ -13,6 +13,8 @@ from pathlib import Path
 import pytest
 
 import sandbox_target.app.routers.checkout as checkout_mod
+from minired.agent import LLMExploitAgent
+from minired.attacks import ATTACKS
 from minired.sentinel import NEEDS_FIX, RETEST_FAIL, RETEST_PASS, Sentinel
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -64,6 +66,41 @@ async def test_run_case_exploits_via_llm(tmp_path):
     assert finding.exploit_trace["confirmed"] is True
     assert finding.exploit_trace["method_used"] == "llm", "the LLM loop should confirm on its own"
     assert finding.exploit_trace["steps"] == 1
+
+
+class _HarmlessLLM:
+    """Returns a valid but harmless read. It never breaks anything, so it must never be
+    credited with an exploit — regression for confirming on the breach detect() left."""
+
+    def complete(self, system, messages, **kw):
+        return '{"method": "GET", "path": "/wallet/balance", "json": null}'
+
+
+@pytest.mark.asyncio
+async def test_harmless_llm_is_not_credited_with_leftover_breach(tmp_path):
+    sent = Sentinel(root=ROOT, llm=_HarmlessLLM())
+    sent.artifact_dir = tmp_path / "sentinel"
+
+    finding = await sent.run_case("P6")
+
+    assert finding.exploit_trace["method_used"] == "playbook", \
+        "a harmless LLM action must not 'confirm' the breach detect() left behind"
+    assert finding.exploit_trace["confirmed"] is True   # the deterministic fallback did break it
+    assert finding.status == NEEDS_FIX
+
+
+@pytest.mark.asyncio
+async def test_agent_requires_its_own_action_to_cause_the_breach():
+    """Even on a target that is ALREADY broken, the agent only confirms a breach that its
+    own action caused (violated after, held before)."""
+    sent = Sentinel(root=ROOT)
+    async with sent._client() as client:
+        await ATTACKS["P6"](sent._proxy(client))          # leave INV-AMOUNT-SERVERSIDE broken
+        agent = LLMExploitAgent(sent._proxy(client), None, llm=_HarmlessLLM())
+        result = await agent.exploit("INV-AMOUNT-SERVERSIDE", {"playbook": "P6"}, max_steps=2)
+
+    assert result.method_used == "playbook"
+    assert result.confirmed is True                       # the playbook resets, then breaks it
 
 
 @pytest.mark.asyncio

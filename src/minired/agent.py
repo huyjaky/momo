@@ -100,7 +100,7 @@ class LLMExploitAgent:
                 except Exception as exc:  # bad reply / rejected action -> try again, then fall back
                     log.debug("llm exploit step %d discarded: %r", steps, exc)
                     continue
-                if self._violated(oracle, inv, before, after):
+                if self._caused(oracle, inv, before, after):
                     return ExploitResult(
                         confirmed=True, steps=steps, method_used="llm",
                         path=action["path"], before=before, after=after,
@@ -112,7 +112,7 @@ class LLMExploitAgent:
             return ExploitResult(confirmed=False, steps=steps, method_used="playbook")
         path, before, after = await ATTACKS[playbook](self.proxy)
         return ExploitResult(
-            confirmed=self._violated(oracle, inv, before, after),
+            confirmed=self._caused(oracle, inv, before, after),
             steps=steps, method_used="playbook",
             path=self._breach_path(path), before=before, after=after,
         )
@@ -166,3 +166,11 @@ class LLMExploitAgent:
     @staticmethod
     def _violated(oracle: PolicyOracle, inv: Invariant, before: dict, after: dict) -> bool:
         return any(v.violated for v in oracle.evaluate([inv], before, after))
+
+    @classmethod
+    def _caused(cls, oracle: PolicyOracle, inv: Invariant, before: dict, after: dict) -> bool:
+        """The invariant breaks in ``after`` but held in ``before``: this action caused the
+        breach. Checks are state predicates over ``after``, so a breach already present
+        before the action would otherwise be credited to any action at all."""
+        return (cls._violated(oracle, inv, before, after)
+                and not cls._violated(oracle, inv, before, before))

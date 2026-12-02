@@ -126,6 +126,9 @@ class Sentinel:
                 status=NOT_EXPLOITABLE, remediation=self._remediation(playbook_id),
             ))
 
+        # Start the exploit from a clean target: detect() left the breach in STATE, and an
+        # exploit judged on that leftover state would "confirm" whatever the LLM sent.
+        reset_state()
         async with self._client() as client:
             agent = LLMExploitAgent(self._proxy(client), self._surface(), llm=self.llm)
             hint = dict(anomaly.evidence)
