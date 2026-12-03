@@ -90,7 +90,7 @@ def chain(
     """Chained cross-system assessment: propagate one compromise, verify each hop."""
     import asyncio
 
-    from .chain import SCOPE_CAVEAT, run_chain_from_profile
+    from .chain import CONDITIONAL_SCOPE, SCOPE_CAVEAT, run_chain_from_profile
     from .financial import fmt_vnd
 
     rep = asyncio.run(run_chain_from_profile(Path(root) / profile, Path(root) / ecosystem,
@@ -120,6 +120,7 @@ def chain(
     typer.echo(f"observed-path impact: {shown(rep.observed_impact.totals_vnd, rep.exposure['verified_evidence'])}")
     typer.echo(f"modeled-path impact:  {shown(rep.modeled_impact.totals_vnd, rep.exposure['conditional_evidence'])}"
                "  (assumed propagation)")
+    typer.echo(f"  {CONDITIONAL_SCOPE}")
     typer.echo(f"blocked / unreachable hold {SCOPE_CAVEAT} only")
     for cat, names in rep.affected.items():
         typer.echo(f"affected {cat}: {', '.join(names)}")
@@ -139,7 +140,7 @@ def chain_whatif(
     """Verified and conditional remediation rankings on the chained scenario (cascade- and effort-aware)."""
     import asyncio
 
-    from .chain import SCOPE_CAVEAT, chain_what_if
+    from .chain import CONDITIONAL_SCOPE, SCOPE_CAVEAT, chain_what_if
     from .financial import fmt_vnd
 
     rep = asyncio.run(chain_what_if(Path(root) / profile, Path(root) / ecosystem))
@@ -194,6 +195,7 @@ def chain_whatif(
                f"conditional {fig(r, 'conditional_realized_vnd')}, {r['verified_hops']} verified hops "
                f"({SCOPE_CAVEAT})")
     run_assumptions(r, "  ")
+    typer.echo(CONDITIONAL_SCOPE)
     # Legend: what each assumption means (affected paths are per run, listed above).
     legend: dict[str, str] = {}
     for e in [b, r] + [s.residual for s in rep.verified_ranking + rep.conditional_ranking]:
