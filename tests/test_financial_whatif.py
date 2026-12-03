@@ -132,7 +132,27 @@ async def test_what_if_ranks_by_verified_reduction_and_reports_residual():
     top = rep.controls[0]
     assert top.reduction_vnd["financial_loss"] == 999_999 and top.paths_blocked == ["P6"]
     assert rep.combined.confirmed == [] and not any(rep.combined.impact.totals_vnd.values())
+    assert all(c.regression_passed for c in rep.controls) and rep.rejected == []
     assert control_plane.active() == []
+
+
+@pytest.mark.asyncio
+async def test_what_if_rejects_a_control_that_breaks_a_legitimate_operation(monkeypatch):
+    from minired import regression
+
+    op, check = regression.POSITIVE["server_side_price"]
+
+    async def fails_when_on(c):
+        if control_plane.enabled("server_side_price"):
+            return False, "honest checkout rejected"
+        return await check(c)
+
+    monkeypatch.setitem(regression.POSITIVE, "server_side_price", (op, fails_when_on))
+    rep = await what_if(["P1", "P6"])
+    assert rep.rejected == ["server_side_price"]
+    # Biggest reduction, but it breaks checkout: ranked last and kept out of the combined run.
+    assert [c.control for c in rep.controls] == ["refund_idempotency_lock", "server_side_price"]
+    assert rep.combined.confirmed == ["P6"]
 
 
 def test_unknown_control_is_rejected():

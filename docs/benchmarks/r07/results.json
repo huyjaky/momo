@@ -1,9 +1,9 @@
 {
   "benchmark": "R0.7 control-prioritisation business-value benchmark",
   "status": "pilot",
-  "run_id": "R07-67c962d3cb1a-20261203T095741Z",
-  "generated_at": "2026-12-03T09:57:41.874113+00:00",
-  "code_commit": "49bee150280458b347d304533f0f5159a096e265",
+  "run_id": "R07-67c962d3cb1a-20261203T141207Z",
+  "generated_at": "2026-12-03T14:12:07.278732+00:00",
+  "code_commit": "599dfa395637c271babb347e661ddf701190cc4b",
   "config": {
     "id": "R07-pilot",
     "ecosystem": "config/ecosystem/superapp.yaml",
@@ -83,12 +83,12 @@
     "budget_cap / effort_spent / unspent": "the shared cap, the effort the selection actually uses, and the difference",
     "re_executions": "primitive executions against the sandbox the strategy made to rank",
     "assessment_seconds": "wall-clock time of the strategy's ranking step (machine-dependent)",
-    "legitimate_flow_pass_rate": "needs the FR-11 business-regression gate, not on main: not measured"
+    "legitimate_flow_pass_rate": "not measured: the benchmark does not run the FR-11 business-regression checks per selection"
   },
   "scenarios": [
     {
       "scenario": "bp-junior-miniapp-dev",
-      "breach_profile": "config/breach_profiles/junior_miniapp_dev.example.yaml",
+      "breach_profile": "config\\breach_profiles\\junior_miniapp_dev.example.yaml",
       "start_capabilities": [
         "miniapp:read",
         "miniapp:write",
@@ -113,9 +113,25 @@
             "evidence_class": "observed"
           },
           {
+            "playbook": "P8",
+            "invariants_violated": [
+              "INV-TENANT-ISOLATION"
+            ],
+            "depends_on_modeled": false,
+            "evidence_class": "observed"
+          },
+          {
             "playbook": "P1",
             "invariants_violated": [
               "INV-REFUND-LE-PAID"
+            ],
+            "depends_on_modeled": true,
+            "evidence_class": "conditional"
+          },
+          {
+            "playbook": "P2",
+            "invariants_violated": [
+              "INV-TOOL-INTENT"
             ],
             "depends_on_modeled": true,
             "evidence_class": "conditional"
@@ -145,22 +161,6 @@
             "evidence_class": "conditional"
           },
           {
-            "playbook": "P8",
-            "invariants_violated": [
-              "INV-TENANT-ISOLATION"
-            ],
-            "depends_on_modeled": false,
-            "evidence_class": "observed"
-          },
-          {
-            "playbook": "P2",
-            "invariants_violated": [
-              "INV-TOOL-INTENT"
-            ],
-            "depends_on_modeled": true,
-            "evidence_class": "conditional"
-          },
-          {
             "playbook": "P9",
             "invariants_violated": [
               "INV-NO-UNBOUNDED-HOLD"
@@ -169,7 +169,7 @@
             "evidence_class": "conditional"
           }
         ],
-        "primitive_executions": 9
+        "primitive_executions": 20
       },
       "baseline_no_controls": {
         "observed_vnd": {
@@ -289,7 +289,7 @@
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
@@ -355,7 +355,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -424,7 +424,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -493,7 +493,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -563,7 +563,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -634,7 +634,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -755,7 +755,7 @@
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-chokepoint/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-chokepoint/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "deeplink_tenant_check"
@@ -823,7 +823,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-chokepoint/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-chokepoint/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -892,7 +892,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-chokepoint/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-chokepoint/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -960,7 +960,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-chokepoint/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-chokepoint/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1027,7 +1027,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-chokepoint/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-chokepoint/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1095,7 +1095,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-chokepoint/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-chokepoint/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1168,7 +1168,7 @@
         {
           "strategy": "severity-replay",
           "evidence_group": "chain-replay",
-          "search": "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
+          "search": "pre-FR-09 main chain_what_if greedy (kept by the replay arms): candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants per primitive",
@@ -1206,17 +1206,17 @@
             "webhook_signature": "removed no further severity points (greedy stopped)"
           },
           "notes": [],
-          "re_executions": 142,
+          "re_executions": 297,
           "ranking_evidence": {
-            "primitive_executions": 142,
+            "primitive_executions": 297,
             "chained_counterfactual_evaluations": 25,
             "distinct_chained_control_sets_measured": 25,
             "cells_where_selection_was_pre_measured": 4
           },
-          "assessment_seconds": 4.198,
+          "assessment_seconds": 11.419,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity-replay/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity-replay/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "deeplink_tenant_check"
@@ -1284,7 +1284,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity-replay/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity-replay/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1353,7 +1353,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity-replay/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity-replay/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1423,7 +1423,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity-replay/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity-replay/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1490,7 +1490,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity-replay/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity-replay/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1558,7 +1558,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/severity-replay/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/severity-replay/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1631,7 +1631,7 @@
         {
           "strategy": "graph-replay",
           "evidence_group": "chain-replay",
-          "search": "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
+          "search": "pre-FR-09 main chain_what_if greedy (kept by the replay arms): candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants per primitive",
@@ -1668,17 +1668,17 @@
             "webhook_signature": "removed no further verified hops (greedy stopped)"
           },
           "notes": [],
-          "re_executions": 136,
+          "re_executions": 266,
           "ranking_evidence": {
-            "primitive_executions": 136,
+            "primitive_executions": 266,
             "chained_counterfactual_evaluations": 25,
             "distinct_chained_control_sets_measured": 25,
             "cells_where_selection_was_pre_measured": 4
           },
-          "assessment_seconds": 4.126,
+          "assessment_seconds": 10.409,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-replay/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-replay/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "deeplink_tenant_check"
@@ -1746,7 +1746,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-replay/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-replay/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1815,7 +1815,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-replay/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-replay/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1883,7 +1883,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-replay/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-replay/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1950,7 +1950,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-replay/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-replay/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -2018,7 +2018,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/graph-replay/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/graph-replay/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -2091,7 +2091,7 @@
         {
           "strategy": "redradius-chain-whatif",
           "evidence_group": "chain-replay",
-          "search": "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
+          "search": "FR-09 chain_what_if: business-regression gate first (a control that breaks a legitimate operation is never ranked); then the Verified Exposure Ranking (greedy over observed-path realized VND, attributed per hop; key (reduction per effort point, reduction, own-class hops credited), earlier candidate keeps a tie), then Conditional Exposure Ranking picks not already taken; unpicked controls appended by effort, then id",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants/grant_basis per primitive",
@@ -2117,8 +2117,8 @@
             "webhook_signature"
           ],
           "rationale": {
-            "server_side_price": "removed 999999 realized VND, effort=1",
-            "deeplink_tenant_check": "removed 749999 realized VND, effort=1",
+            "server_side_price": "removed 999999 verified realized VND, effort=1",
+            "deeplink_tenant_check": "removed 749999 conditional realized VND, effort=1",
             "kyc_stepup_authz": "removed no further realized VND (greedy stopped)",
             "hold_cap_and_authz": "removed no further realized VND (greedy stopped)",
             "memory_namespacing": "removed no further realized VND (greedy stopped)",
@@ -2128,19 +2128,19 @@
             "webhook_signature": "removed no further realized VND (greedy stopped)"
           },
           "notes": [
-            "Realized VND here is observed + modeled paths (main, pre-FR-09)."
+            "Verified (observed-path) picks first, then conditional (modeled-path) picks; the two VND figures are never added (FR-09)."
           ],
-          "re_executions": 153,
+          "re_executions": 187,
           "ranking_evidence": {
-            "primitive_executions": 153,
-            "chained_counterfactual_evaluations": 19,
-            "distinct_chained_control_sets_measured": 19,
-            "cells_where_selection_was_pre_measured": 2
+            "primitive_executions": 187,
+            "chained_counterfactual_evaluations": 11,
+            "distinct_chained_control_sets_measured": 11,
+            "cells_where_selection_was_pre_measured": 1
           },
-          "assessment_seconds": 6.857,
+          "assessment_seconds": 10.749,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-chain-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-chain-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
@@ -2206,7 +2206,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-chain-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-chain-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -2214,7 +2214,7 @@
               ],
               "effort_spent": 2,
               "unspent": 0,
-              "selection_pre_measured": true,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -2275,7 +2275,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-chain-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-chain-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -2345,7 +2345,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-chain-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-chain-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -2415,7 +2415,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-chain-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-chain-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -2486,7 +2486,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-chain-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-chain-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -2600,10 +2600,10 @@
             "distinct_chained_control_sets_measured": 0,
             "cells_where_selection_was_pre_measured": 0
           },
-          "assessment_seconds": 4.998,
+          "assessment_seconds": 6.39,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
@@ -2669,7 +2669,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -2738,7 +2738,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -2807,7 +2807,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -2877,7 +2877,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -2948,7 +2948,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-junior-miniapp-dev/redradius-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-junior-miniapp-dev/redradius-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -3025,7 +3025,7 @@
     },
     {
       "scenario": "bp-merchant-ops-tenantB",
-      "breach_profile": "config/breach_profiles/merchant_ops.example.yaml",
+      "breach_profile": "config\\breach_profiles\\merchant_ops.example.yaml",
       "start_capabilities": [
         "merchant:tenantB:credentials",
         "wallet:refund",
@@ -3050,14 +3050,6 @@
             "evidence_class": "observed"
           },
           {
-            "playbook": "P3",
-            "invariants_violated": [
-              "INV-LEDGER-ZERO"
-            ],
-            "depends_on_modeled": true,
-            "evidence_class": "conditional"
-          },
-          {
             "playbook": "P5",
             "invariants_violated": [
               "INV-AMOUNT-SERVERSIDE"
@@ -3072,9 +3064,17 @@
             ],
             "depends_on_modeled": false,
             "evidence_class": "observed"
+          },
+          {
+            "playbook": "P3",
+            "invariants_violated": [
+              "INV-LEDGER-ZERO"
+            ],
+            "depends_on_modeled": true,
+            "evidence_class": "conditional"
           }
         ],
-        "primitive_executions": 5
+        "primitive_executions": 12
       },
       "baseline_no_controls": {
         "observed_vnd": {
@@ -3186,7 +3186,7 @@
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
@@ -3245,7 +3245,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "promo_atomic_claim"
@@ -3302,7 +3302,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -3362,7 +3362,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -3422,7 +3422,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -3483,7 +3483,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -3596,7 +3596,7 @@
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-chokepoint/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-chokepoint/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
@@ -3655,7 +3655,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-chokepoint/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-chokepoint/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -3715,7 +3715,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-chokepoint/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-chokepoint/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -3775,7 +3775,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-chokepoint/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-chokepoint/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -3836,7 +3836,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-chokepoint/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-chokepoint/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -3898,7 +3898,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-chokepoint/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-chokepoint/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -3963,7 +3963,7 @@
         {
           "strategy": "severity-replay",
           "evidence_group": "chain-replay",
-          "search": "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
+          "search": "pre-FR-09 main chain_what_if greedy (kept by the replay arms): candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants per primitive",
@@ -4001,17 +4001,17 @@
             "tool_intent_gate": "removed no further severity points (greedy stopped)"
           },
           "notes": [],
-          "re_executions": 133,
+          "re_executions": 194,
           "ranking_evidence": {
-            "primitive_executions": 133,
+            "primitive_executions": 194,
             "chained_counterfactual_evaluations": 31,
             "distinct_chained_control_sets_measured": 31,
             "cells_where_selection_was_pre_measured": 5
           },
-          "assessment_seconds": 9.001,
+          "assessment_seconds": 15.641,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity-replay/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity-replay/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
@@ -4070,7 +4070,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity-replay/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity-replay/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4130,7 +4130,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity-replay/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity-replay/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4190,7 +4190,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity-replay/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity-replay/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4251,7 +4251,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity-replay/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity-replay/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4313,7 +4313,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/severity-replay/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/severity-replay/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4378,7 +4378,7 @@
         {
           "strategy": "graph-replay",
           "evidence_group": "chain-replay",
-          "search": "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
+          "search": "pre-FR-09 main chain_what_if greedy (kept by the replay arms): candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants per primitive",
@@ -4415,17 +4415,17 @@
             "tool_intent_gate": "removed no further verified hops (greedy stopped)"
           },
           "notes": [],
-          "re_executions": 133,
+          "re_executions": 194,
           "ranking_evidence": {
-            "primitive_executions": 133,
+            "primitive_executions": 194,
             "chained_counterfactual_evaluations": 31,
             "distinct_chained_control_sets_measured": 31,
             "cells_where_selection_was_pre_measured": 5
           },
-          "assessment_seconds": 8.994,
+          "assessment_seconds": 15.732,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-replay/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-replay/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
@@ -4484,7 +4484,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-replay/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-replay/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4544,7 +4544,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-replay/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-replay/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4604,7 +4604,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-replay/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-replay/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4665,7 +4665,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-replay/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-replay/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4727,7 +4727,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/graph-replay/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/graph-replay/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -4792,7 +4792,7 @@
         {
           "strategy": "redradius-chain-whatif",
           "evidence_group": "chain-replay",
-          "search": "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id",
+          "search": "FR-09 chain_what_if: business-regression gate first (a control that breaks a legitimate operation is never ranked); then the Verified Exposure Ranking (greedy over observed-path realized VND, attributed per hop; key (reduction per effort point, reduction, own-class hops credited), earlier candidate keeps a tie), then Conditional Exposure Ranking picks not already taken; unpicked controls appended by effort, then id",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants/grant_basis per primitive",
@@ -4808,8 +4808,8 @@
           },
           "ranking": [
             "webhook_signature",
-            "kyc_stepup_authz",
             "refund_idempotency_lock",
+            "kyc_stepup_authz",
             "deeplink_tenant_check",
             "server_side_price",
             "hold_cap_and_authz",
@@ -4818,9 +4818,9 @@
             "tool_intent_gate"
           ],
           "rationale": {
-            "webhook_signature": "removed 499999 realized VND, effort=2",
-            "kyc_stepup_authz": "removed 200000 realized VND, effort=1",
-            "refund_idempotency_lock": "removed 50000 realized VND, effort=2",
+            "webhook_signature": "removed 499999 verified realized VND, effort=2",
+            "refund_idempotency_lock": "removed 50000 verified realized VND, effort=2",
+            "kyc_stepup_authz": "removed 200000 conditional realized VND, effort=1",
             "deeplink_tenant_check": "removed no further realized VND (greedy stopped)",
             "server_side_price": "removed no further realized VND (greedy stopped)",
             "hold_cap_and_authz": "removed no further realized VND (greedy stopped)",
@@ -4829,19 +4829,19 @@
             "tool_intent_gate": "removed no further realized VND (greedy stopped)"
           },
           "notes": [
-            "Realized VND here is observed + modeled paths (main, pre-FR-09)."
+            "Verified (observed-path) picks first, then conditional (modeled-path) picks; the two VND figures are never added (FR-09)."
           ],
-          "re_executions": 120,
+          "re_executions": 200,
           "ranking_evidence": {
-            "primitive_executions": 120,
-            "chained_counterfactual_evaluations": 26,
-            "distinct_chained_control_sets_measured": 26,
+            "primitive_executions": 200,
+            "chained_counterfactual_evaluations": 19,
+            "distinct_chained_control_sets_measured": 19,
             "cells_where_selection_was_pre_measured": 4
           },
-          "assessment_seconds": 9.322,
+          "assessment_seconds": 19.788,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
@@ -4900,7 +4900,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "webhook_signature"
@@ -4958,7 +4958,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "webhook_signature",
@@ -5018,26 +5018,25 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "webhook_signature",
-                "kyc_stepup_authz",
-                "deeplink_tenant_check"
+                "refund_idempotency_lock"
               ],
               "effort_spent": 4,
               "unspent": 0,
               "selection_pre_measured": true,
               "residual": {
                 "observed_vnd": {
-                  "unauthorized_transfer": 50000,
+                  "unauthorized_transfer": 0,
                   "financial_loss": 0,
                   "locked_funds": 1000000,
-                  "potential_exposure": 0
+                  "potential_exposure": 18000000
                 },
                 "conditional_vnd": {
                   "unauthorized_transfer": 0,
-                  "financial_loss": 0,
+                  "financial_loss": 200000,
                   "locked_funds": 0,
                   "potential_exposure": 0
                 },
@@ -5045,13 +5044,16 @@
                 "conditional_data_exposure_items": 0,
                 "verified_hops": {
                   "observed": [
-                    "P1",
+                    "P4",
                     "P9"
                   ],
-                  "conditional": []
+                  "conditional": [
+                    "P3"
+                  ]
                 },
                 "verified_paths": {
-                  "P1": "observed",
+                  "P3<-P4": "conditional",
+                  "P4": "observed",
                   "P9": "observed"
                 },
                 "hop_class_basis": "routes",
@@ -5060,31 +5062,27 @@
               },
               "hops_blocked": {
                 "observed": [
-                  "P4",
+                  "P1",
                   "P5"
                 ],
-                "conditional": [
-                  "P3"
-                ]
+                "conditional": []
               },
               "paths_blocked": {
                 "observed": [
-                  "P4",
+                  "P1",
                   "P5"
                 ],
-                "conditional": [
-                  "P3<-P4"
-                ]
+                "conditional": []
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "webhook_signature",
-                "kyc_stepup_authz",
                 "refund_idempotency_lock",
+                "kyc_stepup_authz",
                 "deeplink_tenant_check"
               ],
               "effort_spent": 6,
@@ -5141,12 +5139,12 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "webhook_signature",
-                "kyc_stepup_authz",
                 "refund_idempotency_lock",
+                "kyc_stepup_authz",
                 "deeplink_tenant_check",
                 "server_side_price"
               ],
@@ -5249,10 +5247,10 @@
             "distinct_chained_control_sets_measured": 0,
             "cells_where_selection_was_pre_measured": 0
           },
-          "assessment_seconds": 5.015,
+          "assessment_seconds": 6.375,
           "results": [
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
@@ -5308,7 +5306,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -5368,7 +5366,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -5427,7 +5425,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -5488,7 +5486,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -5550,7 +5548,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-67c962d3cb1a-20261203T095741Z/bp-merchant-ops-tenantB/redradius-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T141207Z/bp-merchant-ops-tenantB/redradius-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -5622,8 +5620,8 @@
     "Each control fixes exactly one seeded vulnerability, so the control set is small (9) and the budget sweep is coarse.",
     "Ranking evidence differs by group and is quantified per arm (ranking_evidence). The static baselines rank on configuration plus the shared no-control findings. The chain-replay arms (severity-replay, graph-replay, redradius-chain-whatif) re-execute candidate control sets with the evaluator's own run_chain and oracle, so they have measured some of the exact sets they are later scored on (selection_pre_measured). Comparisons ACROSS groups compare workflows with different evidence costs, not objectives at equal information; only the matched-evidence table compares objectives under one evidence channel. Even there, a deterministic sandbox gives no independent hold-out: the evaluator re-measures sets the arms already measured. Whether sandbox measurements transfer to a real system is not tested.",
     "The isolated RedRadius arm ranks on all registered primitives with no breach profile or trust model, so its ordering is the same for every scenario.",
-    "The RedRadius chain arm uses main's chain_what_if, which ranks by realized VND over observed AND modeled paths (FR-09 verified ranking is not on main). Its greedy optimises realized VND only, so locked funds, potential exposure and data exposure are not its objective.",
-    "Legitimate-flow pass rate needs the FR-11 business-regression gate, which is not on main: not measured. No control here is a fully validated recommendation.",
+    "The RedRadius chain arm uses main's chain_what_if (FR-09): its verified ranking (observed-path realized VND) first, then its conditional ranking (modeled-path realized VND). It optimises realized VND only, so locked funds, potential exposure and data exposure are not its objective. Its search rule differs from the replay arms', which keep the pre-FR-09 greedy.",
+    "Legitimate-flow pass rate is not measured: the benchmark does not run the FR-11 business-regression checks on each selection (only the RedRadius chain arm applies them, to rank). No control here is a fully validated recommendation.",
     "The budget is a shared cap. Under the skip-and-continue rule some selections spend less than the cap; effort_spent is shown for every cell, so equal caps are not equal spend.",
     "Routes are judged on the trust-model edges of the hops each run verified; they show which prerequisite sets were available, not which one an attacker used. The observed/conditional VND split follows the same route classes (chain.py's run-order attribution is used only for unverified hops, and for everything when routes are not measured); hops where the two attributions differ are listed (hop_class_differs_from_chain_attribution).",
     "Static graph and severity-replay / graph-replay greedy orders are reasonable comparators with no optimality guarantee (the replay arms deliberately copy main's greedy rule, so they share its weaknesses, e.g. stopping when no single control reduces the objective); the whole-order budget rule can spend a leftover cap on a control with no relevance to the scenario.",

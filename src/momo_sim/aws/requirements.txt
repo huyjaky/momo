@@ -1,6 +1,4 @@
 # Simulated-AWS layer for momo_sim: in-process boto3 mocks (moto), no real cloud/network.
-# Lane-local — installed additively into the `minired` conda env; NOT declared in the
-# root pyproject.toml / environment.yml.
-#   conda run -n minired pip install -r momo_sim/aws/requirements.txt
+# Also declared in environment.yml and pyproject.toml [dev], so a fresh env collects every test.
 boto3==1.44.12
 moto[s3,dynamodb]==5.2.6

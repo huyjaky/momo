@@ -1,26 +1,29 @@
-"""Synthetic super-app sandbox (the target). In-memory, seeded with the P1
-refund-race vulnerability. NOT a real system — every value is fake.
+"""Synthetic super-app sandbox (the target): the API GATEWAY in front of its
+microservices. In-memory, seeded vulnerabilities. NOT a real system — every value is fake.
 
-Pluggable: endpoints live in ``routers/`` (one module per playbook surface) and
-shared state in ``state.py``; main.py just wires them. Add a playbook's endpoints
-= drop in ``routers/<name>.py`` — no edit here.
+Pluggable: each ``routers/<name>.py`` becomes its own microservice (``services.py``);
+the gateway forwards to whichever service owns a route and traces every hop. Add a
+playbook's endpoints = drop in ``routers/<name>.py`` — no edit here.
 
 Run as a live server:  python sandbox_target/app/main.py
 Or drive in-process via ASGI (see orchestrator / tests).
 """
 from __future__ import annotations
 
-from fastapi import FastAPI, Request
+import time
+
+import httpx
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 
+from . import services
 from .events import BUS, Event
-from .routers import all_routers
 from .state import STATE, reset_state
 
-app = FastAPI(title="Example Super-App (synthetic sandbox)", version="0.1.0")
-
-for _router in all_routers():
-    app.include_router(_router)
+# API gateway: owns no business route — every domain request is forwarded to the
+# microservice that serves it (see services.py) and traced per hop.
+app = FastAPI(title="Example Super-App API Gateway (synthetic sandbox)", version="0.2.0")
+_FWD_HEADERS = ("content-type", "x-redteam-session-id")
 
 
 @app.middleware("http")
@@ -55,6 +58,31 @@ def state():
 def reset():
     reset_state()
     return {"ok": True}
+
+
+@app.get("/topology")
+def topology():
+    """Which microservice and datastore sit behind the gateway (synthetic sandbox only)."""
+    return {"gateway": "api-gateway", "services": services.topology()}
+
+
+# Declared LAST so the gateway's own routes above win.
+@app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+               include_in_schema=False)
+async def forward(path: str, request: Request):
+    svc = services.resolve(request.method, request.url.path)
+    if svc is None:
+        raise HTTPException(404, "no service owns this route")
+    headers = {k: v for k, v in request.headers.items() if k.lower() in _FWD_HEADERS}
+    t0 = time.perf_counter()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=svc.app),
+                                 base_url=f"http://{svc.name}") as client:
+        r = await client.request(request.method, request.url.path, params=request.query_params,
+                                 content=await request.body(), headers=headers)
+    services.record(request.headers.get("x-redteam-session-id", ""), svc, request.method,
+                    request.url.path, r.status_code, (time.perf_counter() - t0) * 1e3)
+    return Response(r.content, r.status_code, media_type=r.headers.get("content-type"),
+                    headers={"x-served-by": svc.name})
 
 
 if __name__ == "__main__":

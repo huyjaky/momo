@@ -114,11 +114,19 @@ SHARED_FINDINGS = ("shared no-control assessment findings: the hops the no-contr
 
 
 MAIN_GREEDY_SEARCH = (
-    "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep "
+    "pre-FR-09 main chain_what_if greedy (kept by the replay arms): candidates in the ecosystem's declared control order; per sweep "
     "re-execute the chain for chosen+[c] for every remaining control; key (objective reduction "
     "per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; "
     "only a positive reduction qualifies; stop when none qualifies or the objective reaches zero "
     "after a pick; unpicked controls appended by effort, then id")
+
+
+FR09_SEARCH = (
+    "FR-09 chain_what_if: business-regression gate first (a control that breaks a legitimate "
+    "operation is never ranked); then the Verified Exposure Ranking (greedy over observed-path "
+    "realized VND, attributed per hop; key (reduction per effort point, reduction, own-class hops "
+    "credited), earlier candidate keeps a tie), then Conditional Exposure Ranking picks not "
+    "already taken; unpicked controls appended by effort, then id")
 
 
 def _cheap_then_id(ctx: ScenarioContext, controls) -> list[str]:
@@ -229,13 +237,14 @@ _ADJUDICATION = ("playbook registry invariant targets (config/playbooks/registry
 
 
 class RedRadiusChainWhatIfStrategy:
-    """RedRadius as on main: ``chain.chain_what_if`` greedy order (most realized VND removed
-    per effort point, by re-executing the chain). Controls it does not pick are appended
-    cheapest first. Swap in the FR-09 verified ranking by registering another strategy."""
+    """RedRadius as on main: ``chain.chain_what_if`` (FR-09). Its Verified Exposure Ranking
+    first (observed-path realized VND removed per effort point, by re-executing the chain),
+    then the Conditional Exposure Ranking's further picks; controls it does not pick are
+    appended cheapest first. Controls failing business regression are never picked."""
 
     name = "redradius-chain-whatif"
     evidence_group = "chain-replay"
-    search = MAIN_GREEDY_SEARCH       # it IS main's chain_what_if (objective: realized VND)
+    search = FR09_SEARCH              # it IS main's chain_what_if (verified, then conditional)
     inputs = {
         "ranking_inputs": [
             "ecosystem trust model: requires/grants/grant_basis per primitive",
@@ -257,13 +266,21 @@ class RedRadiusChainWhatIfStrategy:
 
     async def prioritise(self, ctx: ScenarioContext) -> Ranking:
         rep = await chain_what_if(ctx.profile_path, ctx.ecosystem_path)
-        chosen = [s.control for s in rep.greedy if s.control in ctx.controls]
-        rationale = {s.control: f"removed {s.realized_removed_vnd} realized VND, effort={s.effort}"
-                     for s in rep.greedy}
+        chosen: list[str] = []
+        rationale: dict[str, str] = {}
+        for cls, steps in (("verified", rep.verified_ranking), ("conditional", rep.conditional_ranking)):
+            for s in steps:
+                if s.control in ctx.controls and s.control not in chosen:
+                    chosen.append(s.control)
+                    rationale[s.control] = (f"removed {s.removed_vnd} {cls} realized VND, "
+                                            f"effort={s.effort}")
         tail = _cheap_then_id(ctx, [c for c in ctx.controls if c not in chosen])
         rationale.update({c: "removed no further realized VND (greedy stopped)" for c in tail})
+        rationale.update({x.control: f"rejected by business regression: {x.reason}"
+                          for x in rep.rejected if x.control in ctx.controls})
         return Ranking(order=chosen + tail, rationale=rationale,
-                       notes=["Realized VND here is observed + modeled paths (main, pre-FR-09)."])
+                       notes=["Verified (observed-path) picks first, then conditional (modeled-path) "
+                              "picks; the two VND figures are never added (FR-09)."])
 
 
 class RedRadiusIsolatedWhatIfStrategy:
@@ -884,8 +901,8 @@ async def _run_benchmark(config: dict, names: list[str], budgets: list[int]) -> 
                                                    "uses, and the difference",
             "re_executions": "primitive executions against the sandbox the strategy made to rank",
             "assessment_seconds": "wall-clock time of the strategy's ranking step (machine-dependent)",
-            "legitimate_flow_pass_rate": "needs the FR-11 business-regression gate, not on main: "
-                                         "not measured",
+            "legitimate_flow_pass_rate": "not measured: the benchmark does not run the FR-11 "
+                                         "business-regression checks per selection",
         },
         "scenarios": scenarios,
         "limitations": limitations(len(scenarios)),
@@ -912,11 +929,13 @@ LIMITATIONS = [
     "already measured. Whether sandbox measurements transfer to a real system is not tested.",
     "The isolated RedRadius arm ranks on all registered primitives with no breach profile or "
     "trust model, so its ordering is the same for every scenario.",
-    "The RedRadius chain arm uses main's chain_what_if, which ranks by realized VND over observed "
-    "AND modeled paths (FR-09 verified ranking is not on main). Its greedy optimises realized VND "
-    "only, so locked funds, potential exposure and data exposure are not its objective.",
-    "Legitimate-flow pass rate needs the FR-11 business-regression gate, which is not on main: "
-    "not measured. No control here is a fully validated recommendation.",
+    "The RedRadius chain arm uses main's chain_what_if (FR-09): its verified ranking (observed-path "
+    "realized VND) first, then its conditional ranking (modeled-path realized VND). It optimises "
+    "realized VND only, so locked funds, potential exposure and data exposure are not its "
+    "objective. Its search rule differs from the replay arms', which keep the pre-FR-09 greedy.",
+    "Legitimate-flow pass rate is not measured: the benchmark does not run the FR-11 business-"
+    "regression checks on each selection (only the RedRadius chain arm applies them, to rank). "
+    "No control here is a fully validated recommendation.",
     "The budget is a shared cap. Under the skip-and-continue rule some selections spend less "
     "than the cap; effort_spent is shown for every cell, so equal caps are not equal spend.",
     "Routes are judged on the trust-model edges of the hops each run verified; they show which "

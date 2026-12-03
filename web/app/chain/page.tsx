@@ -24,6 +24,8 @@ import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui";
 import { AsyncState } from "@/components/AsyncState";
 import { ImpactTotals, AffectedEntities } from "@/components/Impact";
+import { TracePanel } from "@/components/TracePanel";
+import { FailureCascade } from "@/components/FailureCascade";
 
 const HOP: Record<HopStatus, { node: string; code: string; label: string; chip: string }> = {
   verified: {
@@ -110,9 +112,19 @@ function HopRow({ h, pivot, last }: { h: HopResult; pivot: string | null; last: 
               <Sparkle size={11} weight="fill" /> AI pick
             </span>
           ) : null}
-          {h.depends_on_modeled ? (
-            <span className="rounded-full border border-sig-amber/40 bg-sig-amber/10 px-2 py-0.5 text-[10.5px] font-medium text-sig-amber">
-              modeled path
+          {h.evidence === "locally_verified" ? (
+            <span
+              className="rounded-full border border-sig-amber/40 bg-sig-amber/10 px-2 py-0.5 text-[10.5px] font-medium text-sig-amber"
+              title="The oracle verified this hop, but reaching it rests on a modeled propagation edge."
+            >
+              locally verified · modeled edge
+            </span>
+          ) : h.evidence === "fully_verified" ? (
+            <span
+              className="rounded-full border border-line-2 px-2 py-0.5 text-[10.5px] font-medium text-fg-muted"
+              title="Verified, and every grant that made it reachable was observed."
+            >
+              fully verified
             </span>
           ) : null}
           <span className="truncate text-[13px] text-fg-muted">{h.boundary}</span>
@@ -206,6 +218,7 @@ function CascadeTable({
             <th className="px-3 py-2 font-medium">Control</th>
             <th className="px-3 py-2 text-right font-medium">Effort</th>
             <th className="px-3 py-2 text-right font-medium">Removed</th>
+            <th className="px-3 py-2 font-medium">Business regression</th>
             <th className="px-3 py-2 font-medium">Hops knocked out</th>
             {conditional ? <th className="px-3 py-2 font-medium">Assumes</th> : null}
           </tr>
@@ -227,7 +240,7 @@ function CascadeTable({
                 <td className="px-3 py-3 text-right tnum text-fg-muted">
                   {s.effort} <span className="text-fg-dim">(Σ{cum})</span>
                 </td>
-                <td className={`px-3 py-3 text-right tnum font-semibold ${conditional ? "text-sig-amber" : "text-sig-green"}`}>
+                <td className={`whitespace-nowrap px-3 py-3 text-right tnum font-semibold ${conditional ? "text-sig-amber" : "text-sig-green"}`}>
                   {fmtVnd(s.removed_vnd)}
                   {s.evidence !== "complete" ? (
                     <div className="text-[11px] font-normal text-sig-amber">measured delta · incomplete evidence</div>
@@ -237,6 +250,12 @@ function CascadeTable({
                       {m.hop} reclassified {m.from} → {m.to} ({fmtVnd(m.vnd)}, not credited)
                     </div>
                   ))}
+                </td>
+                <td className="px-3 py-3 text-[12px]" title={s.regression_detail}>
+                  <span className={s.regression_passed ? "text-sig-green" : "text-sig-red"}>
+                    {s.regression_passed ? "pass" : "fail"}
+                  </span>
+                  <span className="ml-1.5 text-fg-dim">{s.regression_detail.split(":")[0]}</span>
                 </td>
                 <td className="px-3 py-3">
                   <div className="flex flex-wrap gap-1">
@@ -317,6 +336,7 @@ export default function ChainPage() {
   };
 
   const verified = report?.hops.filter((h) => h.status === "verified") ?? [];
+  const fully = report?.hops.filter((h) => h.evidence === "fully_verified").length ?? 0;
   const pivot = report ? pivotOf(report) : null;
   const view = report ? chainEvidenceView(report) : null;
   const missing = view?.missing ?? [];
@@ -400,7 +420,7 @@ export default function ChainPage() {
               <SummaryCell
                 value={`${verified.length}/${report.hops.length}`}
                 label="hops verified"
-                sub="deterministic oracle"
+                sub={`${fully} fully · ${verified.length - fully} locally (modeled edge)`}
                 tone="text-iris-300"
               />
               <SummaryCell
@@ -484,6 +504,25 @@ export default function ChainPage() {
               </div>
             </div>
 
+            {report.cascade?.length ? (
+              <FailureCascade
+                key={`cascade-${report.breach_id}-${report.planner}`}
+                steps={report.cascade}
+                services={report.services ?? []}
+              />
+            ) : null}
+
+            <TracePanel
+              key={`${report.breach_id}-${report.planner}`}
+              topology={report.topology_mermaid ?? ""}
+              sequence={report.sequence_mermaid ?? ""}
+              initialHop={pivot}
+              hops={[...report.hops]
+                .filter((h) => h.sequence_mermaid)
+                .sort((a, b) => a.order - b.order)
+                .map((h) => ({ id: h.playbook, status: h.status, sequence: h.sequence_mermaid ?? "" }))}
+            />
+
             <section className="panel overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
                 <div className="flex items-center gap-2">
@@ -531,6 +570,16 @@ export default function ChainPage() {
                         </div>
                       ))}
                     </div>
+                    <div className="px-5 py-4">
+                      <div
+                        className={`text-2xl font-semibold ${
+                          whatif.combined_regression_passed ? "text-sig-green" : "text-sig-red"
+                        }`}
+                      >
+                        {whatif.combined_regression_passed ? "pass" : "fail"}
+                      </div>
+                      <div className="mt-1 text-[12px] text-fg-dim">business regression, recommended set together</div>
+                    </div>
                   </div>
                   <h3 className="px-4 pt-3 text-[12px] font-semibold uppercase tracking-wide text-fg-dim">
                     Verified Exposure Ranking (default)
@@ -568,10 +617,25 @@ export default function ChainPage() {
                       ))}
                     </ul>
                   ) : null}
+                  {whatif.rejected.length > 0 ? (
+                    <div className="border-b border-line px-4 py-3 text-[12.5px]">
+                      <span className="font-semibold text-sig-red">Not recommended</span>
+                      <span className="ml-2 text-fg-dim">breaks a legitimate operation</span>
+                      <ul className="mt-1.5 flex flex-col gap-1">
+                        {whatif.rejected.map((r) => (
+                          <li key={r.control}>
+                            <span className="font-mono text-fg">{r.control}</span>
+                            <span className="ml-2 text-fg-dim">{r.reason}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                   <p className="px-4 py-3 text-[12px] leading-relaxed text-fg-dim">
                     Greedy order per ranking: at each step the control removing the most VND of that kind per effort
                     point, measured by re-executing the whole chain — so a control that blocks an early hop is credited
-                    for the downstream hops that then become unreachable. Observed and modeled figures are never summed.
+                    for the downstream hops that then become unreachable. Observed and modeled figures are never summed. A control is ranked only if
+                    its legitimate-operation check still passes with it on.
                   </p>
                 </div>
               ) : (

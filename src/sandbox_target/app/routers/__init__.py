@@ -13,7 +13,12 @@ from fastapi import APIRouter
 
 
 def all_routers() -> list[APIRouter]:
-    routers: list[APIRouter] = []
+    return [r for _, r in named_routers()]
+
+
+def named_routers() -> list[tuple[str, APIRouter]]:
+    """``(module name, router)`` pairs — each module becomes one microservice."""
+    routers: list[tuple[str, APIRouter]] = []
     for _m in pkgutil.iter_modules(__path__):
         if _m.name.startswith("_"):
             continue
@@ -24,5 +29,5 @@ def all_routers() -> list[APIRouter]:
             continue
         router = getattr(mod, "router", None)
         if router is not None:
-            routers.append(router)
+            routers.append((_m.name, router))
     return routers

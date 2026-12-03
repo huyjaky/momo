@@ -33,6 +33,7 @@ from .contracts import FinancialImpact, ImpactKind, Invariant
 from .financial import extract_impact, prefixed, summarize
 from .oracle import PolicyOracle
 from .proxy import SafetyProxy
+from . import regression
 
 _ROOT = Path(__file__).resolve().parents[2]
 _REGISTRY = _ROOT / "config" / "playbooks" / "registry.yaml"
@@ -65,13 +66,16 @@ class ControlResult(BaseModel):
     reduction_vnd: dict[str, int]         # baseline - exposure, per kind (never summed across kinds)
     paths_blocked: list[str]              # primitives confirmed at baseline, not with this control
     data_exposures_removed: int
+    regression_passed: bool = False       # its legitimate-operation check still passes with it on
+    regression_detail: str = ""
 
 
 class WhatIfReport(BaseModel):
     scenario: list[str]
     baseline: ScenarioRun
-    controls: list[ControlResult]         # ranked: realized VND removed, then locked, then potential
-    combined: ScenarioRun                 # every evaluated control on -> residual exposure
+    controls: list[ControlResult]         # ranked: regression-passing first, then realized VND removed …
+    combined: ScenarioRun                 # every regression-passing control on -> residual exposure
+    rejected: list[str] = Field(default_factory=list)   # failed business regression: never recommended
     notes: list[str] = Field(default_factory=list)
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -108,7 +112,7 @@ def _data_exposures(run: ScenarioRun) -> int:
 
 def _rank_key(c: ControlResult):
     r = c.reduction_vnd
-    return (-sum(r.get(k, 0) for k in REALIZED), -r.get(ImpactKind.LOCKED_FUNDS.value, 0),
+    return (not c.regression_passed, -sum(r.get(k, 0) for k in REALIZED), -r.get(ImpactKind.LOCKED_FUNDS.value, 0),
             -r.get(ImpactKind.POTENTIAL_EXPOSURE.value, 0), -len(c.paths_blocked),
             -c.data_exposures_removed, c.control)
 
@@ -127,6 +131,7 @@ async def what_if(playbooks: Optional[Iterable[str]] = None,
         baseline = await run_scenario(scenario, app)
     base_tot, base_conf = baseline.impact.totals_vnd, set(baseline.confirmed)
 
+    reg = await regression.check_all(ids, app=app)
     ranked = []
     for cid in ids:
         with control_plane.applied([cid]):
@@ -138,15 +143,21 @@ async def what_if(playbooks: Optional[Iterable[str]] = None,
             reduction_vnd={k: base_tot.get(k, 0) - run.impact.totals_vnd.get(k, 0) for k in base_tot},
             paths_blocked=sorted(base_conf - set(run.confirmed)),
             data_exposures_removed=_data_exposures(baseline) - _data_exposures(run),
+            regression_passed=reg[cid].recommendable,
+            regression_detail=f"{reg[cid].operation}: {reg[cid].detail}",
         ))
     ranked.sort(key=_rank_key)
+    allowed = [c.control for c in ranked if c.regression_passed]
 
-    with control_plane.applied(ids):
+    with control_plane.applied(allowed):
         combined = await run_scenario(scenario, app)
 
     return WhatIfReport(
         scenario=scenario, baseline=baseline, controls=ranked, combined=combined,
+        rejected=[c.control for c in ranked if not c.regression_passed],
         notes=[
+            "Business regression gates every recommendation: a control whose legitimate-operation "
+            "check fails is ranked last, listed in 'rejected', and left out of the combined run.",
             "Synthetic sandbox with seeded vulnerabilities; amounts are observed in the sandbox, "
             "not production losses.",
             "Primitives run independently (each resets the sandbox); they are not chained.",

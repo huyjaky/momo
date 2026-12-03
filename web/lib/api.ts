@@ -140,6 +140,43 @@ export interface CampaignState {
   steps: number;
   findings: Finding[];
   started_at?: string;
+  sequence_mermaid?: string; // attacker -> gateway -> microservices (gateway spans)
+  topology_mermaid?: string;
+  cascade?: CascadeStep[];
+  services?: ServiceNode[];
+}
+
+// ── failure cascade: what one injected fault does, stage by stage ───────────
+export interface TraceSpan {
+  service: string;
+  store: string;
+  method: string;
+  path: string;
+  status: number;
+  ms: number;
+}
+
+export interface CascadeStep {
+  order: number;
+  playbook: string;
+  name: string;
+  claim: string;
+  entry: string;
+  cause: string;
+  boundary: string;
+  status: string; // verified | blocked
+  evidence: string; // fully_verified | locally_verified | blocked
+  spans: TraceSpan[];
+  broken: { id: string; description: string; severity: string; category: string }[];
+  impact: ImpactItem[];
+  enabled_by: string[];
+  granted: string[];
+  unlocks: string[];
+}
+
+export interface ServiceNode {
+  name: string;
+  store: string;
 }
 
 export type SentinelStatus =
@@ -218,6 +255,8 @@ export interface ControlResult {
   reduction_vnd: Record<string, number>;
   paths_blocked: string[];
   data_exposures_removed: number;
+  regression_passed?: boolean;
+  regression_detail?: string;
 }
 
 export interface PrimitiveResult {
@@ -238,6 +277,7 @@ export interface WhatIfReport {
   baseline: ScenarioRun;
   controls: ControlResult[];
   combined: ScenarioRun;
+  rejected?: string[];
   notes: string[];
   generated_at?: string;
 }
@@ -263,6 +303,9 @@ export interface HopResult {
   proposed_by: string; // "llm" | "deterministic"
   hypothesis: string;
   order: number;
+  // fully_verified: every enabling grant observed · locally_verified: rests on a modeled edge
+  evidence?: "fully_verified" | "locally_verified" | "blocked" | "unreachable" | string;
+  sequence_mermaid?: string; // this hop alone
 }
 
 export type ChainPlanner = "deterministic" | "llm";
@@ -282,6 +325,10 @@ export interface ChainReport {
   exposure: Exposure;
   planner: string;
   notes: string[];
+  sequence_mermaid?: string;
+  topology_mermaid?: string;
+  cascade?: CascadeStep[];
+  services?: ServiceNode[];
 }
 
 export interface Assumption {
@@ -299,6 +346,7 @@ export interface Exposure {
   unverified_hops: string[];
   evidence_gap_hops: string[];
   verified_hops: number;
+  fully_verified_hops?: number; // verified hops whose own route was observed
   observed_vnd: Record<string, number>; // measured, per kind
   modeled_vnd: Record<string, number>; // measured, per kind
   verified_realized_vnd: number | null;
@@ -324,6 +372,9 @@ export interface ControlStep {
   assumptions: string[];
   reclassified: Reclassified[]; // changed class under this control: not credited
   residual: Exposure;
+  regression_passed: boolean; // legitimate operation still works with this control on
+  regression_detail: string;
+  recommendation: "recommend" | "conditional" | string;
 }
 
 export type RankingEvidence = "complete" | "incomplete";
@@ -337,6 +388,8 @@ export interface ChainWhatIf {
   ranking_evidence: { verified: RankingEvidence; conditional: RankingEvidence };
   unmeasured_controls: string[];
   residual_all: Exposure;
+  rejected: { control: string; reason: string }[]; // failed business regression: never ranked
+  combined_regression_passed: boolean;
   notes: string[];
 }
 
