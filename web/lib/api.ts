@@ -117,6 +117,15 @@ export function chainEvidenceView(
 /** Blocked / unreachable / a zero residual are claims bounded by this, never absolute. */
 export const SCOPE_CAVEAT = "within the tested model, scope and budget";
 
+// What the conditional figures cover (R4-F1); same text as chain.CONDITIONAL_SCOPE.
+export const CONDITIONAL_SCOPE =
+  "Conditional tested scope: observed-path hops run first, so Verified never rests on " +
+  "modeled-path state. Each hop that ran before a modeled-path hop changed sandbox state is " +
+  "re-tested once, on the final state: money it adds there is conditional (reported as " +
+  "<hop>~modeled-state, increase only), and a re-test with no verdict is unverified, never " +
+  "0. Intermediate modeled-path states are not tested, and a verdict change with no new " +
+  "money is not reported.";
+
 export const IMPACT_LABEL: Record<ImpactKind, string> = {
   unauthorized_transfer: "Unauthorized transfer",
   financial_loss: "Financial loss",

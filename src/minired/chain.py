@@ -39,7 +39,7 @@ from .attacks import ATTACKS
 from .chain_planner import get_chain_planner
 from .config_loader import load_breach_profile, read_structured
 from .contracts import FinancialImpact, ImpactKind, Invariant
-from .ecosystem import Ecosystem, load_ecosystem
+from .ecosystem import Ecosystem, PrimitiveEdge, load_ecosystem
 from .financial import extract_impact, prefixed, summarize
 from .oracle import PolicyOracle
 from .proxy import SafetyProxy
@@ -56,6 +56,16 @@ UNVERIFIED = "unverified"    # insufficient evidence: no oracle verdict (error, 
 
 # A blocked / unreachable hop or a zero residual is never an absolute claim (AC-EV-03).
 SCOPE_CAVEAT = "within the tested model, scope and budget"
+
+# What the conditional figures cover (R4-F1): disclosed with every conditional figure.
+CONDITIONAL_SCOPE = (
+    "Conditional tested scope: observed-path hops run first, so Verified never rests on "
+    "modeled-path state. Each hop that ran before a modeled-path hop changed sandbox state is "
+    "re-tested once, on the final state: money it adds there is conditional (reported as "
+    "<hop>~modeled-state, increase only), and a re-test with no verdict is unverified, never "
+    "0. Intermediate modeled-path states are not tested, and a verdict change with no new "
+    "money is not reported."
+)
 
 # Execution budget of one hop, in seconds (the HTTPX timeout is not enforced: ASGITransport
 # ignores it). Cancellation is cooperative: asyncio.wait_for stops async work at its next
@@ -77,13 +87,31 @@ _SANDBOX_LOCK = threading.Lock()
 async def _sandbox_lock():
     """Hold the process-wide sandbox lock without blocking the event loop while waiting."""
     if not _SANDBOX_LOCK.acquire(blocking=False):
-        waiting = asyncio.get_running_loop().run_in_executor(None, _SANDBOX_LOCK.acquire)
+        # Hand-off state shared with the acquiring thread; no event loop is involved, so a
+        # cancelled waiter whose loop is closed can never strand the lock (R4-F5).
+        guard = threading.Lock()
+        handoff = {"cancelled": False, "acquired": False}
+
+        def acquire() -> None:
+            _SANDBOX_LOCK.acquire()
+            with guard:
+                if handoff["cancelled"]:
+                    _SANDBOX_LOCK.release()      # nobody is waiting any more
+                else:
+                    handoff["acquired"] = True
+
+        threading.Thread(target=acquire, name="chain-sandbox-lock", daemon=True).start()
         try:
-            await asyncio.shield(waiting)
-        except asyncio.CancelledError:
-            # The acquiring thread cannot be stopped: release the lock as soon as it gets it.
-            waiting.add_done_callback(lambda f: _SANDBOX_LOCK.release()
-                                      if not f.cancelled() and f.exception() is None else None)
+            while True:
+                with guard:
+                    if handoff["acquired"]:
+                        break
+                await asyncio.sleep(0.005)
+        except BaseException:  # cancelled, or closed with its abandoned event loop
+            with guard:
+                handoff["cancelled"] = True
+                if handoff["acquired"]:
+                    _SANDBOX_LOCK.release()
             raise
     try:
         yield
@@ -198,6 +226,209 @@ def _restore(snapshot: dict) -> None:
     STATE.update(snapshot)
 
 
+async def _attempt(pb: str, invs: list[str], app):
+    """Run one primitive on the current sandbox state and adjudicate it.
+    Returns (status, reason, violated, gaps, impact). No verdict (no invariant to check, or the
+    run failed / ran out of budget) is insufficient evidence: UNVERIFIED, and its writes are
+    rolled back so later hops cannot "verify" on them."""
+    status, reason, violated, gaps, impact = UNVERIFIED, "", [], [], FinancialImpact()
+    snapshot = copy.deepcopy(STATE)
+    budget = HOP_BUDGET_S
+    if not invs:
+        reason = "no oracle invariant targeted by this primitive"
+    else:
+        try:
+            started = time.monotonic()
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://sandbox", timeout=budget) as client:
+                proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
+                violated, gaps, impact = await asyncio.wait_for(_run_primitive(pb, proxy, invs), budget)
+            elapsed = time.monotonic() - started
+            if elapsed > budget:
+                # Synchronous work cannot be cancelled; its late result is not kept.
+                reason = (f"hop budget of {budget:g}s exhausted ({elapsed:.3f}s, partly "
+                          "synchronous work); result discarded")
+                gaps = []
+            elif violated:
+                status = VERIFIED
+                reason = _gap_reason(gaps)
+            elif gaps:
+                reason = _gap_reason(gaps)
+            else:
+                status = BLOCKED
+        except TimeoutError:
+            reason = f"hop budget of {budget:g}s exhausted"
+        except Exception as exc:  # noqa: BLE001 - any failure means no verdict, not "blocked"
+            reason = f"primitive run failed: {type(exc).__name__}: {exc}"
+    if status == UNVERIFIED:
+        _restore(snapshot)
+        violated, impact = [], FinancialImpact()
+    return status, reason, violated, gaps, impact
+
+
+def _outcome_key(result) -> tuple:
+    """What a re-test must reproduce: verdict, violated invariants, gaps and money."""
+    if isinstance(result, HopResult):
+        return (result.status, tuple(result.invariants_violated), tuple(result.evidence_gaps),
+                tuple(sorted(result.impact.totals_vnd.items())))
+    status, _, violated, gaps, impact = result
+    return (status, tuple(violated), tuple(gaps if status == VERIFIED else []),
+            tuple(sorted(impact.totals_vnd.items())))
+
+
+MODELED_STATE_SUFFIX = "~modeled-state"
+
+
+def _increment(original: FinancialImpact, retest: FinancialImpact) -> FinancialImpact:
+    """Money the re-test adds beyond what the original run already counted, per impact kind:
+    the same hop is never counted twice."""
+    items = []
+    for kind, total in retest.totals_vnd.items():
+        extra = total - original.totals_vnd.get(kind, 0)
+        if extra <= 0:
+            continue
+        of_kind = [i for i in retest.items if i.kind.value == kind]
+        if not original.totals_vnd.get(kind):
+            items += of_kind
+        elif of_kind:
+            ents: dict[str, list[str]] = {}
+            for i in of_kind:
+                for k, v in i.entities.items():
+                    ents[k] = sorted(set(ents.get(k, [])) | set(v))
+            items.append(of_kind[0].model_copy(update={
+                "amount_vnd": extra, "asset_key": "increment-over-first-run", "entities": ents,
+                "detail": f"{kind} {total} on modeled-path state vs {total - extra} on the first run"}))
+    return summarize(items) if items else FinancialImpact()
+
+
+def _modeled_state_outcome(hop: HopResult, edge, on_base, on_modeled, assumptions: set[str],
+                           order: int) -> Optional[HopResult]:
+    """R4-F1/F2: the outcome of an already-run hop on the state modeled-path hops left behind.
+
+    A conditional record is returned when the modeled writes matter for exposure:
+    * UNVERIFIED (untested) when either re-run gave no verdict: never a silent complete 0;
+    * VERIFIED when it confirms more money there than on its first run (only the increase is
+      counted, so a hop is never counted twice). Money is the re-run's own before/after delta,
+      so it is caused by the re-run.
+    None otherwise: the same outcome, a difference also seen on a re-run on the state it first
+    ran on (re-running, not the modeled writes, caused it), one that only lowers exposure, or a
+    verdict change with no new money: the oracle's state checks cannot tell a violation the
+    re-run caused from one an earlier modeled-path hop left behind."""
+    status, reason, violated, gaps, impact = on_modeled
+    if status != UNVERIFIED:
+        if on_base is None or _outcome_key(on_base) == _outcome_key(on_modeled):
+            return None
+        if on_base[0] == UNVERIFIED:
+            status, violated, gaps, impact = UNVERIFIED, [], [], FinancialImpact()
+            reason = f"re-run on the state it first ran on gave no verdict: {on_base[1]}"
+    if status == VERIFIED:
+        impact = _increment(hop.impact, impact)
+        if not impact.items:
+            return None
+    elif status == BLOCKED:
+        return None
+    note = (f"re-test of {hop.playbook} on the state modeled-path hops left behind "
+            f"(first run: {hop.status})")
+    if status == UNVERIFIED:
+        note = f"untested on modeled-path state; {note}"
+    return HopResult(
+        playbook=hop.playbook + MODELED_STATE_SUFFIX, boundary=hop.boundary, status=status,
+        invariants_violated=violated, requires=list(edge.requires), enabled_by=list(hop.enabled_by),
+        granted=[], grant_basis=edge.grant_basis, depends_on_modeled=True,
+        assumptions=sorted(assumptions), reason="; ".join(x for x in (note, reason) if x),
+        evidence_gaps=gaps if status == VERIFIED else [], impact=impact,
+        proposed_by=hop.proposed_by, order=order)
+
+
+def _defer_unverified(ecosystem: Ecosystem, hops: list[HopResult], remaining: dict,
+                      caps: set[str], cap_assumptions: dict[str, set[str]],
+                      assumption_meta: dict[str, dict]) -> None:
+    """Insufficient evidence propagates: a hop with no executable primitive, or one that needs a
+    capability only an unverified hop would grant, is UNVERIFIED rather than unreachable.
+
+    Provenance is derived over ALL candidate routes, independent of model order (R4-F4): a
+    pending capability carries the assumptions of every unverified hop that would grant it
+    (its known prerequisites, plus its own edge if that grant is modeled). As for held
+    capabilities, an observed route wins: if one source needs no assumption, none is
+    carried. Otherwise every candidate assumption, of every route, is listed."""
+    def own(e) -> set[str]:
+        if e.grant_basis == "modeled" and e.grants:
+            aid = assumption_id(e.id)
+            assumption_meta.setdefault(aid, {"edge": e.id, "rationale": e.rationale,
+                                             "grants": list(e.grants), "affects": []})
+            return {aid}
+        return set()
+
+    sources = [(ecosystem.by_id(h.playbook), set(h.assumptions)) for h in hops
+               if h.status == UNVERIFIED and not h.playbook.endswith(MODELED_STATE_SUFFIX)]
+    # 1. Which hops are deferred (monotone: a capability, once pending, stays pending).
+    deferred: dict[str, object] = {}
+    pending_caps = {c for e, _ in sources for c in e.grants if c not in caps}
+    changed = True
+    while changed:
+        changed = False
+        for pid, edge in remaining.items():
+            if pid not in deferred and set(edge.requires) <= caps | pending_caps:
+                deferred[pid] = edge
+                pending_caps |= {c for c in edge.grants if c not in caps}
+                changed = True
+    # 2. Pending capabilities with an observed route: a well-founded derivation that needs no
+    # assumption at all, built up from nothing (a cycle of hops cannot support itself).
+    def observed(c: str, obs: set[str]) -> bool:
+        return not cap_assumptions.get(c) if c in caps else c in obs
+
+    obs_caps: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for e, prereqs in sources + [(d, None) for d in deferred.values()]:
+            ok = not own(e) and (not prereqs if prereqs is not None
+                                 else all(observed(c, obs_caps) for c in e.requires))
+            new_caps = {c for c in e.grants if c not in caps and c not in obs_caps} if ok else set()
+            if new_caps:
+                obs_caps |= new_caps
+                changed = True
+    # 3. Every other pending capability carries every candidate assumption of every route: a
+    # monotone union, so it converges and does not depend on model order.
+    pending: dict[str, set[str]] = {}
+    known: dict[str, set[str]] = {pid: set() for pid in deferred}
+
+    def reqs_known(e) -> set[str]:
+        return set().union(*(cap_assumptions.get(c, set()) if c in caps else
+                             (set() if c in obs_caps else pending.get(c, set())) for c in e.requires))
+
+    changed = True
+    while changed:
+        changed = False
+        for pid, d in deferred.items():
+            got = reqs_known(d)
+            if got != known[pid]:
+                known[pid] = got
+                changed = True
+        for e, prov in sources + [(d, known[p]) for p, d in deferred.items()]:
+            for c in e.grants:
+                if c in caps or c in obs_caps:
+                    continue
+                add = (prov | own(e)) - pending.get(c, set())
+                if add:
+                    pending.setdefault(c, set()).update(add)
+                    changed = True
+
+    for pid, edge in deferred.items():
+        reqs = set(edge.requires)
+        via = sorted({e.id for e, _ in sources if set(e.grants) & (reqs - caps)}
+                     | {d for d, de in deferred.items() if d != pid and set(de.grants) & (reqs - caps)})
+        reason = (f"depends on unverified hop(s) {', '.join(via)}" if reqs - caps
+                  else "no executable primitive for this hop")
+        for aid in known[pid]:
+            assumption_meta[aid]["affects"].append(pid)
+        hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNVERIFIED,
+                              requires=list(edge.requires), grant_basis=edge.grant_basis,
+                              depends_on_modeled=bool(known[pid]), assumptions=sorted(known[pid]),
+                              reason=reason))
+        del remaining[pid]
+
+
 async def run_chain(
     ecosystem: Ecosystem,
     start_capabilities: Iterable[str],
@@ -230,6 +461,13 @@ async def run_chain(
     held: dict[str, set[str]] = {}
     observed_phase = True
 
+    # Every phase-2 state change, in order, with the assumptions it rests on (R4-F2): a later
+    # hop runs on that state, so its result also rests on those assumptions.
+    writes: list[set[str]] = []
+    # Executed (adjudicated) hops: hop, edge, state it ran on (None in phase 1), writes before it.
+    executed: list[tuple[HopResult, PrimitiveEdge, Optional[dict], int]] = []
+    s1: Optional[dict] = None                     # sandbox state at the end of phase 1
+
     async with _sandbox_lock():  # reset, controls, execution and rollback: one run at a time
         with control_plane.applied(list(control_ids) if control_ids is not None else control_plane.active()):
             reset_state()
@@ -238,6 +476,7 @@ async def run_chain(
                 if not frontier:
                     if held:
                         # Observed phase done: release the withheld modeled grants (phase 2).
+                        s1 = copy.deepcopy(STATE)
                         for cap, prov in held.items():
                             if cap not in caps:
                                 caps.add(cap)
@@ -255,47 +494,18 @@ async def run_chain(
                 enablers = [h.playbook for h in hops
                             if h.status == VERIFIED and set(h.granted) & set(needed)]
                 hop_assumptions = set().union(*(cap_assumptions.get(c, set()) for c in edge.requires))
+                if not observed_phase:           # runs on state written by earlier modeled-path hops
+                    hop_assumptions |= set().union(*writes)
                 depends_modeled = bool(hop_assumptions)
-                # code decides: the deterministic oracle verifies the hop. No verdict (no invariant
-                # to check, or the run failed / ran out of budget) is insufficient evidence.
-                invs = targets.get(edge.id, [])
-                status, reason, violated, gaps, impact = UNVERIFIED, "", [], [], FinancialImpact()
-                snapshot = copy.deepcopy(STATE)
-                budget = HOP_BUDGET_S
-                if not invs:
-                    reason = "no oracle invariant targeted by this primitive"
-                else:
-                    try:
-                        started = time.monotonic()
-                        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                                     base_url="http://sandbox", timeout=budget) as client:
-                            proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
-                            violated, gaps, impact = await asyncio.wait_for(
-                                _run_primitive(edge.id, proxy, invs), budget)
-                        elapsed = time.monotonic() - started
-                        if elapsed > budget:
-                            # Synchronous work cannot be cancelled; its late result is not kept.
-                            reason = (f"hop budget of {budget:g}s exhausted ({elapsed:.3f}s, partly "
-                                      "synchronous work); result discarded")
-                            gaps = []
-                        elif violated:
-                            status = VERIFIED
-                            reason = _gap_reason(gaps)
-                        elif gaps:
-                            reason = _gap_reason(gaps)
-                        else:
-                            status = BLOCKED
-                    except TimeoutError:
-                        reason = f"hop budget of {budget:g}s exhausted"
-                    except Exception as exc:  # noqa: BLE001 - any failure means no verdict, not "blocked"
-                        reason = f"primitive run failed: {type(exc).__name__}: {exc}"
-                if status == UNVERIFIED:
-                    # An unadjudicated hop must not leave writes for later hops to "verify" on.
-                    _restore(snapshot)
-                    violated, impact = [], FinancialImpact()
+                # code decides: the deterministic oracle verifies the hop.
+                before_hop = copy.deepcopy(STATE)
+                n_writes = len(writes)
+                status, reason, violated, gaps, impact = await _attempt(edge.id, targets.get(edge.id, []), app)
+                if not observed_phase and STATE != before_hop:   # an UNVERIFIED hop was rolled back
+                    writes.append(set(hop_assumptions))
                 confirmed = status == VERIFIED
                 granted = list(edge.grants) if confirmed else []
-                hops.append(HopResult(
+                hop = HopResult(
                     playbook=edge.id, boundary=edge.boundary, status=status,
                     invariants_violated=violated, requires=list(edge.requires),
                     enabled_by=sorted(enablers), granted=granted,
@@ -304,7 +514,10 @@ async def run_chain(
                     evidence_gaps=gaps if confirmed else [], impact=impact,
                     proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
                     order=step,
-                ))
+                )
+                hops.append(hop)
+                if status != UNVERIFIED:
+                    executed.append((hop, edge, None if observed_phase else before_hop, n_writes))
                 if confirmed:  # only oracle-verified money enters an exposure figure
                     bucket = mod_items if depends_modeled else obs_items
                     bucket += prefixed(impact, edge.id)
@@ -329,51 +542,38 @@ async def run_chain(
                             cap_assumptions[cap] = set(provenance)
                         caps.add(cap)
 
-    # Insufficient evidence propagates: a hop with no executable primitive, or one that needs a
-    # capability only an unverified hop would grant, is UNVERIFIED rather than unreachable.
-    # pending capability -> the assumptions it would carry: an unverified hop's known
-    # prerequisites, plus its own edge if that grant is modeled (R3-F5). Several sources: keep
-    # only the assumptions common to all (like "observed wins" for held capabilities).
-    pending: dict[str, set[str]] = {}
+            # R4-F1/F2: a hop runs once, but modeled-path hops after it may have changed the
+            # state it read. Re-test each such hop on the state before those writes and on the
+            # final state; a difference is modeled-state exposure (conditional, with every
+            # candidate assumption), an inconclusive re-test is UNVERIFIED (untested), and the
+            # same outcome means the modeled writes did not matter for it.
+            if writes:
+                final = copy.deepcopy(STATE)
+                for hop, edge, ran_on, n_writes in executed:
+                    if len(writes) == n_writes:
+                        continue                 # no modeled-path write happened after it ran
+                    later = set().union(*writes[n_writes:])
+                    invs = targets.get(edge.id, [])
+                    on_modeled = await _attempt(edge.id, invs, app)
+                    _restore(copy.deepcopy(final))
+                    on_base = None
+                    if _outcome_key(on_modeled) != _outcome_key(hop):
+                        # Did the modeled writes cause the difference, or re-running the hop?
+                        _restore(copy.deepcopy(ran_on if ran_on is not None else s1))
+                        on_base = await _attempt(edge.id, invs, app)
+                        _restore(copy.deepcopy(final))
+                    retest = _modeled_state_outcome(hop, edge, on_base, on_modeled,
+                                                    set(hop.assumptions) | later, step + 1)
+                    if retest is None:
+                        continue
+                    step += 1
+                    hops.append(retest)
+                    for aid in retest.assumptions:
+                        assumption_meta[aid]["affects"].append(retest.playbook)
+                    if retest.status == VERIFIED:
+                        mod_items += prefixed(retest.impact, retest.playbook)
 
-    def _pend(h_id: str, prereqs: set[str]) -> None:
-        e = ecosystem.by_id(h_id)
-        prov = set(prereqs)
-        if e.grant_basis == "modeled" and e.grants:
-            aid = assumption_id(e.id)
-            prov.add(aid)
-            assumption_meta.setdefault(aid, {"edge": e.id, "rationale": e.rationale,
-                                             "grants": list(e.grants), "affects": []})
-        for c in e.grants:
-            if c not in caps:
-                pending[c] = pending[c] & prov if c in pending else set(prov)
-
-    for h in [h for h in hops if h.status == UNVERIFIED]:
-        _pend(h.playbook, set(h.assumptions))
-    changed = True
-    while changed:
-        changed = False
-        for pid, edge in list(remaining.items()):
-            reqs = set(edge.requires)
-            if not reqs <= caps | set(pending):
-                continue
-            via = sorted(h.playbook for h in hops if h.status == UNVERIFIED
-                         and set(ecosystem.by_id(h.playbook).grants) & (reqs - caps))
-            reason = (f"depends on unverified hop(s) {', '.join(via)}" if reqs - caps
-                      else "no executable primitive for this hop")
-            # Keep the known modeled prerequisites: from held capabilities, and through the
-            # pending capabilities of the unverified hops this one depends on.
-            known = set().union(*(cap_assumptions.get(c, set()) if c in caps else pending.get(c, set())
-                                  for c in reqs))
-            for aid in known:
-                assumption_meta[aid]["affects"].append(pid)
-            hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNVERIFIED,
-                                  requires=list(edge.requires), grant_basis=edge.grant_basis,
-                                  depends_on_modeled=bool(known), assumptions=sorted(known),
-                                  reason=reason))
-            _pend(pid, known)
-            del remaining[pid]
-            changed = True
+    _defer_unverified(ecosystem, hops, remaining, caps, cap_assumptions, assumption_meta)
     for pid, edge in remaining.items():
         hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNREACHABLE,
                               requires=list(edge.requires)))
@@ -393,10 +593,9 @@ async def run_chain(
         "A hop is verified by the deterministic Policy Oracle; only a verified hop propagates "
         "its capabilities to later hops.",
         "Impact kinds are reported separately and never summed into one loss figure.",
-        "Observed-path hops run first, before any modeled grant is released, so their verdicts "
-        "and money never rest on state changed by a modeled-path hop. A hop is run once: one "
-        "that would only succeed on modeled-path state is not re-tested there, so conditional "
-        "exposure arising only that way is not measured.",
+        CONDITIONAL_SCOPE,
+        "A hop that runs on sandbox state a modeled-path hop changed also carries that hop's "
+        "assumptions.",
         "Only oracle-verified hops contribute money. Blocked or unreachable means "
         f"{SCOPE_CAVEAT} only, not that the path is impossible.",
     ]
@@ -420,7 +619,7 @@ async def run_chain(
         hops=hops, observed_impact=observed, modeled_impact=modeled,
         boundaries_crossed=sorted({h.boundary for h in hops if h.status == VERIFIED and h.boundary}),
         affected={k: sorted(v) for k, v in sorted(affected.items())},
-        assumptions={k: {**v, "affects": sorted(v["affects"])} for k, v in sorted(assumption_meta.items())},
+        assumptions={k: {**v, "affects": sorted(set(v["affects"]))} for k, v in sorted(assumption_meta.items())},
         unverified_hops=unverified,
         evidence="unverified" if missing else "complete",
         planner=chooser.name,
@@ -546,7 +745,9 @@ def _degraded(prev: "ChainReport", rep: "ChainReport", cls: str) -> list[str]:
         ph = p.get(h.playbook)
         worse = (h.status == UNVERIFIED and (ph is None or ph.status != UNVERIFIED)) \
             or bool(set(h.evidence_gaps) - set(ph.evidence_gaps if ph else []))
-        observed = not h.depends_on_modeled or (ph is not None and not ph.depends_on_modeled)
+        # An unreachable previous record carries no observed-path evidence (R4-F3).
+        observed = not h.depends_on_modeled or (
+            ph is not None and ph.status != UNREACHABLE and not ph.depends_on_modeled)
         if worse and (cls == "conditional" or observed):
             out.append(h.playbook)
     return sorted(out)
@@ -643,6 +844,7 @@ async def chain_what_if(
             "Conditional Exposure Ranking: the same over hops reached only through a modeled "
             "propagation edge; each step lists the assumption IDs that exposure depends on. "
             "It holds only if those assumptions hold in the real ecosystem.",
+            CONDITIONAL_SCOPE,
             "Observed and modeled figures are reported apart and never summed into one total.",
             "Each step is re-measured by re-executing the whole chain from a reset state (so "
             "cascades count); this is a greedy order within the tested model, not a global optimum.",

@@ -56,13 +56,19 @@ verified control ranking. The rationale and competitive research are in
   oracle confirmed, and a crashed check or impact extractor is an evidence gap even beside a
   positive verdict, and a money delta needs the same extractor to read both snapshots.
   Observed-path hops run first, before any modeled grant is released, so their verdicts and
-  money never rest on state changed by a modeled-path hop (a hop runs once, so conditional
-  exposure that would arise only on modeled-path state is not measured). Evidence is scoped
-  per class: an observed-path gap makes both figures incomplete, a modeled-path gap only the
-  conditional one. The hop budget is cooperative: async work is cancelled at the deadline,
+  money never rest on state changed by a modeled-path hop. Each hop that ran before a
+  modeled-path hop changed sandbox state is re-tested once, on the final state: money it adds
+  there is conditional (`<hop>~modeled-state`, increase only), and a re-test with no verdict
+  is `unverified`, never 0. Intermediate modeled-path states are not tested. A hop that runs on
+  state a modeled-path hop wrote carries that hop's assumptions, and an unverified hop
+  reachable through several pending routes lists the assumptions of every route (an observed
+  route wins), whatever the model order. Evidence is scoped per class: an observed-path gap
+  makes both figures incomplete, a modeled-path gap only the conditional one; an unreachable
+  hop that becomes reachable only through a modeled grant does not count as an observed gap. The hop budget is cooperative: async work is cancelled at the deadline,
   and synchronous work that overruns it is discarded as `unverified`. Chain runs share the
   sandbox state and control plane, so `run_chain` holds one process-wide lock: within a
-  process, runs on any thread or event loop never interleave (other sandbox users such as
+  process, runs on any thread or event loop never interleave, and a cancelled waiter never
+  strands the lock, even if its event loop is closed (other sandbox users such as
   `whatif.py` are serialized only by the dashboard's lock). Blocked, unreachable and a zero residual hold "within the tested model,
   scope and budget" only.
   API change: the what-if's `greedy`, `realized_vnd` and `realized_removed_vnd` fields are

@@ -121,9 +121,10 @@ async def test_assumptions_trace_to_affected_paths():
         assert h.depends_on_modeled == bool(h.assumptions)
         for aid in h.assumptions:
             assert h.playbook in base.assumptions[aid]["affects"]
-    assert base.assumptions["A-P7"]["affects"] == ["P1", "P3", "P4", "P5", "P9"]
+    # R4-F2: P2 runs on state P1 wrote under A-P7, and P3/P4 on state P2 wrote under A-P8.
+    assert base.assumptions["A-P7"]["affects"] == ["P1", "P2", "P3", "P4", "P5", "P9"]
     hops = {h.playbook: h for h in base.hops}
-    assert hops["P3"].assumptions == ["A-P4", "A-P7"], "assumptions compose along the path"
+    assert hops["P3"].assumptions == ["A-P4", "A-P7", "A-P8"], "assumptions compose along the path"
     assert hops["P6"].assumptions == [] and hops["P7"].assumptions == []
     after = await run_chain_from_profile(JUNIOR, ECO, control_ids=["server_side_price"])
     for h in after.hops:
@@ -146,7 +147,9 @@ async def test_whatif_steps_use_the_baseline_classification():
             after = await run_chain_from_profile(JUNIOR, ECO, control_ids=list(chosen))
             for h in after.hops:
                 if h.status == VERIFIED:
-                    assert h.assumptions == base[h.playbook].assumptions, (chosen, h.playbook)
+                    # R4-F2: a control can block a modeled-path writer, so a hop's state
+                    # dependencies can only shrink; its class (observed vs modeled) never moves.
+                    assert set(h.assumptions) <= set(base[h.playbook].assumptions), (chosen, h.playbook)
                     assert h.depends_on_modeled == base[h.playbook].depends_on_modeled
             for aid in s.assumptions:
                 assert aid in rep.assumptions

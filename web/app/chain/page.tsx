@@ -10,6 +10,7 @@ import {
   fmtExposure,
   chainEvidenceView,
   fmtRunAssumptions,
+  CONDITIONAL_SCOPE,
   SCOPE_CAVEAT,
   type ChainPlanner,
   type ChainProfile,
@@ -442,7 +443,7 @@ export default function ChainPage() {
                 </ol>
                 <p className="border-t border-line px-4 py-3 text-[12px] leading-relaxed text-fg-dim">
                   Blocked / unreachable hold {SCOPE_CAVEAT} only. Unverified means insufficient evidence: the hop is
-                  not counted, and is not read as zero exposure.
+                  not counted, and is not read as zero exposure. {CONDITIONAL_SCOPE}
                 </p>
               </section>
 
@@ -523,6 +524,7 @@ export default function ChainPage() {
                       <div className="mt-1 text-[12px] text-fg-dim">
                         residual verified / conditional, all controls · {SCOPE_CAVEAT}
                       </div>
+                      <div className="mt-1 text-[11px] text-fg-dim">{CONDITIONAL_SCOPE}</div>
                       {fmtRunAssumptions(whatif.residual_all).map((line) => (
                         <div key={line} className="text-[11px] text-fg-dim">
                           all controls: {line}
