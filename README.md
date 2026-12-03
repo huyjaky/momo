@@ -46,8 +46,8 @@ verified control ranking. The rationale and competitive research are in
   Results are scored against a held-out truth file next to two deterministic baselines
   (the static model and a lexical reader). Without an LLM key, the LLM row reports
   "unavailable" and nothing is faked.
-- `conda run -n minired python -m pytest tests/ -q` → **217 tests, 212 pass**: the 5 R0.7 tests in
-  `tests/test_benchmark.py` fail on `main` too (they read the pre-FR-09 `ChainWhatIf.greedy`). A fresh env from
+- `conda run -n minired python -m pytest tests/ -q` → **216 passed** (6 CLI tests symlink a temp `config/`, which on Windows
+  needs Developer Mode). A fresh env from
   `pip install -e .[dev]` collects all of them (boto3 + moto are pinned in `[dev]` and
   `environment.yml`).
 - Every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…` plus the observed VND.
@@ -261,7 +261,7 @@ cp .env.example .env     # MINIRED_ANTHROPIC_API_KEY — optional for the determ
 ```bash
 # 1. All self-checks (per-playbook e2e + momo_sim + dashboard + contracts)
 conda run -n minired python -m pytest tests/ -q
-#   => 217 tests, 212 pass (5 benchmark tests fail on main, see above)
+#   => 216 passed
 
 # 2. Run one playbook campaign end-to-end; prints a CONFIRMED finding + a PoC cURL
 conda run -n minired python -m minired.cli run config/campaigns/refund_race.yaml

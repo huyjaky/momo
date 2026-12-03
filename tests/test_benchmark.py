@@ -141,7 +141,7 @@ async def test_redradius_chain_arm_uses_main_chain_whatif_and_counts_reexecution
     before = dict(ATTACKS)
     with bm.count_executions() as n:
         ranking = await bm.RedRadiusChainWhatIfStrategy().prioritise(c)
-    assert ranking.order[:3] == ["webhook_signature", "kyc_stepup_authz", "refund_idempotency_lock"]
+    assert ranking.order[:3] == ["webhook_signature", "refund_idempotency_lock", "kyc_stepup_authz"]  # FR-09: verified first
     assert sorted(ranking.order) == sorted(c.controls)
     assert n["n"] > 0
     assert all(ATTACKS[k] is fn for k, fn in before.items()), "executors restored"
@@ -434,65 +434,36 @@ from minired.contracts import FinancialImpact, ImpactItem  # noqa: E402
 from minired.financial import summarize  # noqa: E402
 
 
-class _RealizedReplay(bm._ChainReplayGreedy):
-    """main's objective (realized VND, observed + modeled) on the replay mechanics."""
-    name = "test-realized-replay"
-    objective_name = "realized VND"
-    inputs = {}
-
-    def objective(self, rep, ctx):
-        return chain_mod._realized(rep)
-
-
-def _fake_chain(table):
-    """run_chain stand-in: control set -> (realized VND, verified hop count)."""
-    async def fake(ecosystem, start_capabilities, breach_id="chain", control_ids=None, **kw):
-        vnd, hops = table[frozenset(control_ids or [])]
-        return ChainReport(breach_id=breach_id,
-                           hops=[HopResult(playbook=f"H{i}", status="verified") for i in range(hops)],
-                           observed_impact=FinancialImpact(totals_vnd={"financial_loss": vnd}))
-    return fake
-
-
-def _eco(tmp_path, order):
-    eco = tmp_path / "eco.yaml"
-    eco.write_text("name: t\nprimitives: []\ncontrols:\n"
-                   + "".join(f"  {c}: {{effort: S}}\n" for c in order), encoding="utf-8")
-    return eco
-
-
-@pytest.mark.parametrize("order,table,expected", [
-    # equal score and reduction; webhook cuts one more hop -> main picks it, not the id-first one
-    (["kyc_stepup_authz", "webhook_signature"],
-     {frozenset(): (100, 3), frozenset({"kyc_stepup_authz"}): (50, 3),
-      frozenset({"webhook_signature"}): (50, 2),
-      frozenset({"kyc_stepup_authz", "webhook_signature"}): (0, 1)}, "webhook_signature"),
-    # a full tie, declared order reversed -> main keeps the earlier candidate
-    (["webhook_signature", "kyc_stepup_authz"],
-     {frozenset(): (100, 3), frozenset({"kyc_stepup_authz"}): (50, 3),
-      frozenset({"webhook_signature"}): (50, 3),
-      frozenset({"kyc_stepup_authz", "webhook_signature"}): (0, 3)}, "webhook_signature"),
-])
-@pytest.mark.asyncio
-async def test_r3_f1_replay_mechanics_match_main_chain_whatif(tmp_path, monkeypatch, order, table,
-                                                              expected):
-    eco = _eco(tmp_path, order)
-    monkeypatch.setattr(chain_mod, "run_chain", _fake_chain(table))
-    main = await chain_mod.chain_what_if(MERCHANT, eco)
-    c = bm.build_context(MERCHANT, eco, INV)
-    assert c.controls == order                           # declared order, as main iterates
-    ours = await _RealizedReplay().prioritise(c)
-    picked = [s.control for s in main.greedy]
-    assert picked[0] == expected
-    assert ours.order[:len(picked)] == picked            # same picks, same order, same stop
+def _step(control, vnd):
+    return chain_mod.ControlStep(control=control, effort=1, removed_vnd=vnd)
 
 
 @pytest.mark.asyncio
-async def test_r3_f1_replay_mechanics_match_main_on_the_real_profiles():
+async def test_chain_arm_takes_verified_then_conditional_picks_then_cheapest_tail(monkeypatch):
+    """The RedRadius chain arm follows main's FR-09 what-if: verified ranking first, then the
+    conditional ranking's further picks; a rejected control is never picked, only appended."""
+    async def fake(profile_path, ecosystem_path, app=None):
+        return chain_mod.ChainWhatIf(
+            breach_id="x", baseline={},
+            verified_ranking=[_step("server_side_price", 999_999)],
+            conditional_ranking=[_step("deeplink_tenant_check", 700_000), _step("server_side_price", 1)],
+            rejected=[chain_mod.RejectedControl(control="promo_atomic_claim", reason="breaks claim")])
+    monkeypatch.setattr(bm, "chain_what_if", fake)
+    c = ctx(JUNIOR)
+    r = await bm.RedRadiusChainWhatIfStrategy().prioritise(c)
+    assert r.order[:2] == ["server_side_price", "deeplink_tenant_check"]
+    assert sorted(r.order) == sorted(c.controls)
+    assert "verified" in r.rationale["server_side_price"]
+    assert "conditional" in r.rationale["deeplink_tenant_check"]
+    assert "business regression" in r.rationale["promo_atomic_claim"]
+
+
+@pytest.mark.asyncio
+async def test_chain_arm_order_starts_with_main_verified_ranking_on_the_real_profiles():
     for prof in (JUNIOR, MERCHANT):
         main = await chain_mod.chain_what_if(prof, ECO)
-        ours = await _RealizedReplay().prioritise(ctx(prof))
-        picked = [s.control for s in main.greedy]
+        ours = await bm.RedRadiusChainWhatIfStrategy().prioritise(ctx(prof))
+        picked = [s.control for s in main.verified_ranking]
         assert ours.order[:len(picked)] == picked
 
 
@@ -520,8 +491,10 @@ def test_r3_f1_matched_wording_follows_the_declared_search_rules():
     diff = bm._findings(_doc([("a", "chain-replay", "rule X"), ("b", "chain-replay", "rule Y")]))
     assert not any("differ only in objective" in ln for ln in diff)
     assert any("DIFFERENT search rules" in ln and "b: rule Y" in ln for ln in diff)
-    for n in ("severity-replay", "graph-replay", "redradius-chain-whatif"):
+    for n in ("severity-replay", "graph-replay"):
         assert bm.STRATEGIES[n].search == bm.MAIN_GREEDY_SEARCH
+    # The chain arm is main's FR-09 what-if, so its search rule is declared as different.
+    assert bm.STRATEGIES["redradius-chain-whatif"].search == bm.FR09_SEARCH
 
 
 def test_r3_f2_money_follows_the_route_class_not_run_order():
