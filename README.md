@@ -128,6 +128,21 @@ grants capabilities only when verified, so the LLM cannot invent propagation. Wi
 configured it falls back to the deterministic planner, so the loop never breaks. Configure a
 provider with `MINIRED_LLM_*` (see `.env.example`).
 
+### Control-prioritisation benchmark (R0.7, pilot)
+```bash
+python -m minired.benchmark --config config/benchmark/r07_pilot.yaml --out docs/benchmarks/r07
+```
+Compares severity, graph choke-point and RedRadius what-if orderings, scored by the same
+evaluator (a chain re-execution) on the same evaluation scenarios, control set and effort
+**cap**. The cap is shared, but some selections spend less than it (see the Spent column).
+Ranking inputs differ by arm: the static baselines execute nothing to rank; severity-replay,
+graph-replay and the RedRadius chain arm re-execute candidate control sets on the scenario's
+chain; the isolated RedRadius arm ranks on all registered primitives, whatever the scenario.
+Strategies are pluggable (`minired.benchmark.register_strategy`). Results:
+[docs/benchmarks/r07/SUMMARY.md](docs/benchmarks/r07/SUMMARY.md). A pilot on two synthetic
+scenarios, not a general result. One run per process at a time. Legitimate-flow pass rate is
+`not measured` until the FR-11 regression gate exists.
+
 The engine is **pluggable**: playbooks and their invariant checks self-register,
 routers auto-discover, and the planner/oracle are data-driven — **adding a playbook
 is new isolated files, not a code-path edit** (see
