@@ -19,6 +19,8 @@ Honest scope:
 """
 from __future__ import annotations
 
+import asyncio
+import copy
 import uuid
 from pathlib import Path
 from typing import Iterable, Optional
@@ -28,7 +30,7 @@ from pydantic import BaseModel, Field
 
 from sandbox_target.app import controls as control_plane
 from sandbox_target.app.main import app as sandbox_app
-from sandbox_target.app.state import reset_state
+from sandbox_target.app.state import STATE, reset_state
 
 from .attacks import ATTACKS
 from .chain_planner import get_chain_planner
@@ -51,6 +53,10 @@ UNVERIFIED = "unverified"    # insufficient evidence: no oracle verdict (error, 
 
 # A blocked / unreachable hop or a zero residual is never an absolute claim (AC-EV-03).
 SCOPE_CAVEAT = "within the tested model, scope and budget"
+
+# Execution budget of one hop, in seconds, enforced around the in-process work (the HTTPX
+# timeout is not: ASGITransport ignores it). An exhausted budget is insufficient evidence.
+HOP_BUDGET_S = 10.0
 
 
 def assumption_id(primitive_id: str) -> str:
@@ -79,7 +85,8 @@ class HopResult(BaseModel):
     grant_basis: str = "observed"
     depends_on_modeled: bool = False
     assumptions: list[str] = Field(default_factory=list)  # modeled-edge assumption IDs this hop relies on
-    reason: str = ""                              # why a hop is UNVERIFIED (insufficient evidence)
+    reason: str = ""                              # why evidence is missing (UNVERIFIED, or gaps)
+    evidence_gaps: list[str] = Field(default_factory=list)  # targeted invariants with no oracle verdict
     impact: FinancialImpact = Field(default_factory=FinancialImpact)
     proposed_by: str = "deterministic"            # who chose this hop: "llm" | "deterministic"
     hypothesis: str = ""                          # the planner's one-line reason for the hop
@@ -88,7 +95,8 @@ class HopResult(BaseModel):
 
 class ChainReport(BaseModel):
     breach_id: str
-    start_capabilities: list[str] = Field(default_factory=list)
+    start_capabilities: list[str] = Field(default_factory=list)      # the assumed foothold only
+    acquired_capabilities: list[str] = Field(default_factory=list)   # granted by verified hops
     hops: list[HopResult] = Field(default_factory=list)
     observed_impact: FinancialImpact = Field(default_factory=FinancialImpact)   # observed-path hops
     modeled_impact: FinancialImpact = Field(default_factory=FinancialImpact)    # modeled-path hops
@@ -100,12 +108,21 @@ class ChainReport(BaseModel):
     # Hops with insufficient evidence (AC-EV-03). When non-empty, every exposure figure of this
     # chain is a lower bound and is reported as "unverified", never as zero.
     unverified_hops: list[str] = Field(default_factory=list)
+    # "complete", or "unverified" when any hop is UNVERIFIED or has evidence gaps: the impact
+    # totals above are then measured subtotals (lower bounds), not complete figures.
+    evidence: str = "complete"
+    exposure: dict = Field(default_factory=dict)  # see _exposure(); realized totals null if unverified
     planner: str = "deterministic"               # which planner drove hop selection
     notes: list[str] = Field(default_factory=list)
 
     @property
     def verified(self) -> list[str]:
         return [h.playbook for h in self.hops if h.status == VERIFIED]
+
+    @property
+    def missing_evidence(self) -> list[str]:
+        """Hops whose evidence is incomplete: UNVERIFIED, or verified with evidence gaps."""
+        return sorted(h.playbook for h in self.hops if h.status == UNVERIFIED or h.evidence_gaps)
 
 
 def _targets() -> dict[str, list[str]]:
@@ -114,12 +131,24 @@ def _targets() -> dict[str, list[str]]:
 
 
 async def _run_primitive(pb: str, proxy: _ResetlessProxy, invs: list[str]):
+    """Run one primitive and adjudicate it. Returns (violated, gaps, impact): ``gaps`` are the
+    targeted invariants with no completed negative verdict (no check registered, or a check
+    crashed), so "not violated" is never inferred from a missing or failed check."""
     _, before, after = await ATTACKS[pb](proxy)
     verdicts = PolicyOracle().evaluate([Invariant(id=i, description=i, rule="") for i in invs],
                                        before, after)
     violated = sorted({v.invariant_id for v in verdicts if v.violated})
+    ran = {v.invariant_id for v in verdicts}
+    errored = {v.invariant_id for v in verdicts if v.errored}
+    gaps = sorted({i for i in invs if i not in violated and (i not in ran or i in errored)})
     impact = extract_impact(invs, before, after)
-    return bool(violated), violated, impact
+    return violated, gaps, impact
+
+
+def _restore(snapshot: dict) -> None:
+    """Put the sandbox state back in place (routers read ``STATE[...]`` on every request)."""
+    STATE.clear()
+    STATE.update(snapshot)
 
 
 async def run_chain(
@@ -138,7 +167,8 @@ async def run_chain(
     app = app or sandbox_app
     chooser = get_chain_planner(planner, llm=llm)
     targets = _targets()
-    caps = set(start_capabilities)
+    start = set(start_capabilities)              # read once: callers may pass an iterator
+    caps = set(start)
     # capability -> assumption IDs in its provenance (empty set = observed all the way)
     cap_assumptions: dict[str, set[str]] = {c: set() for c in caps}
     assumption_meta: dict[str, dict] = {}
@@ -158,7 +188,7 @@ async def run_chain(
                                     [h.playbook for h in hops if h.status == VERIFIED])
             edge = remaining.pop(choice.playbook)
             step += 1
-            needed = [c for c in edge.requires if c not in start_capabilities]
+            needed = [c for c in edge.requires if c not in start]
             enablers = [h.playbook for h in hops
                         if h.status == VERIFIED and set(h.granted) & set(needed)]
             hop_assumptions = set().union(*(cap_assumptions.get(c, set()) for c in edge.requires))
@@ -166,18 +196,33 @@ async def run_chain(
             # code decides: the deterministic oracle verifies the hop. No verdict (no invariant
             # to check, or the run failed / ran out of budget) is insufficient evidence.
             invs = targets.get(edge.id, [])
-            status, reason, violated, impact = UNVERIFIED, "", [], FinancialImpact()
+            status, reason, violated, gaps, impact = UNVERIFIED, "", [], [], FinancialImpact()
+            snapshot = copy.deepcopy(STATE)
             if not invs:
                 reason = "no oracle invariant targeted by this primitive"
             else:
                 try:
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                                 base_url="http://sandbox", timeout=10) as client:
+                                                 base_url="http://sandbox", timeout=HOP_BUDGET_S) as client:
                         proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
-                        confirmed, violated, impact = await _run_primitive(edge.id, proxy, invs)
-                    status = VERIFIED if confirmed else BLOCKED
+                        violated, gaps, impact = await asyncio.wait_for(
+                            _run_primitive(edge.id, proxy, invs), HOP_BUDGET_S)
+                    if violated:
+                        status = VERIFIED
+                        if gaps:
+                            reason = f"no oracle verdict for {', '.join(gaps)} (check missing or crashed)"
+                    elif gaps:
+                        reason = f"no oracle verdict for {', '.join(gaps)} (check missing or crashed)"
+                    else:
+                        status = BLOCKED
+                except TimeoutError:
+                    reason = f"hop budget of {HOP_BUDGET_S:g}s exhausted"
                 except Exception as exc:  # noqa: BLE001 - any failure means no verdict, not "blocked"
                     reason = f"primitive run failed: {type(exc).__name__}: {exc}"
+            if status == UNVERIFIED:
+                # An unadjudicated hop must not leave writes for later hops to "verify" on.
+                _restore(snapshot)
+                violated, impact = [], FinancialImpact()
             confirmed = status == VERIFIED
             granted = list(edge.grants) if confirmed else []
             hops.append(HopResult(
@@ -185,7 +230,8 @@ async def run_chain(
                 invariants_violated=violated, requires=list(edge.requires),
                 enabled_by=sorted(enablers), granted=granted,
                 grant_basis=edge.grant_basis, depends_on_modeled=depends_modeled,
-                assumptions=sorted(hop_assumptions), reason=reason, impact=impact,
+                assumptions=sorted(hop_assumptions), reason=reason,
+                evidence_gaps=gaps if confirmed else [], impact=impact,
                 proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
                 order=step,
             ))
@@ -222,8 +268,13 @@ async def run_chain(
                          and set(ecosystem.by_id(h.playbook).grants) & (reqs - caps))
             reason = (f"depends on unverified hop(s) {', '.join(via)}" if reqs - caps
                       else "no executable primitive for this hop")
+            # Keep the modeled prerequisites already known from held capabilities.
+            known = set().union(*(cap_assumptions.get(c, set()) for c in reqs & caps))
+            for aid in known:
+                assumption_meta[aid]["affects"].append(pid)
             hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNVERIFIED,
                                   requires=list(edge.requires), grant_basis=edge.grant_basis,
+                                  depends_on_modeled=bool(known), assumptions=sorted(known),
                                   reason=reason))
             pending |= set(edge.grants) - caps
             del remaining[pid]
@@ -251,9 +302,11 @@ async def run_chain(
         f"{SCOPE_CAVEAT} only, not that the path is impossible.",
     ]
     unverified = sorted(h.playbook for h in hops if h.status == UNVERIFIED)
-    if unverified:
-        notes.append(f"Insufficient evidence for {', '.join(unverified)} (status unverified): "
-                     "every exposure figure of this chain is a lower bound, not a complete total.")
+    missing = sorted(h.playbook for h in hops if h.status == UNVERIFIED or h.evidence_gaps)
+    if missing:
+        notes.append(f"Insufficient evidence for {', '.join(missing)}: realized totals are "
+                     "reported as unverified (null); the impact figures are measured subtotals "
+                     "(lower bounds), not complete totals.")
     if any(h.depends_on_modeled for h in hops):
         notes.append("Modeled-path hops rely on an assumed propagation edge from the ecosystem "
                      "model (grant_basis: modeled); their exploitation is still oracle-verified, "
@@ -262,16 +315,20 @@ async def run_chain(
         notes.append("Hop order was proposed by an LLM planner (AI generates); every hop is still "
                      "verified by the deterministic oracle and grants capabilities only when "
                      "verified (code decides).")
-    return ChainReport(
-        breach_id=breach_id, start_capabilities=sorted(caps),
+    report = ChainReport(
+        breach_id=breach_id, start_capabilities=sorted(start),
+        acquired_capabilities=sorted(caps - start),
         hops=hops, observed_impact=observed, modeled_impact=modeled,
         boundaries_crossed=sorted({h.boundary for h in hops if h.status == VERIFIED and h.boundary}),
         affected={k: sorted(v) for k, v in sorted(affected.items())},
         assumptions={k: {**v, "affects": sorted(v["affects"])} for k, v in sorted(assumption_meta.items())},
         unverified_hops=unverified,
+        evidence="unverified" if missing else "complete",
         planner=chooser.name,
         notes=notes,
     )
+    report.exposure = _exposure(report)
+    return report
 
 
 REALIZED = (ImpactKind.UNAUTHORIZED_TRANSFER.value, ImpactKind.FINANCIAL_LOSS.value)
@@ -291,26 +348,62 @@ def _exposure(rep: "ChainReport") -> dict:
     """Compact exposure vector for reporting a control's effect. Verified (observed-path) and
     conditional (modeled-path) figures are kept apart and never summed (FR-09).
 
-    ``evidence`` is ``"complete"`` or ``"unverified"`` (AC-EV-03): with any unverified hop the
-    VND figures are lower bounds, and a figure of 0 must be shown as unverified, not zero."""
+    ``evidence`` is ``"complete"`` or ``"unverified"`` (AC-EV-03). When unverified, the
+    ``*_realized_vnd`` totals are ``None`` (unknown, never zero) and only the ``*_measured_vnd``
+    subtotals (and the per-kind ``observed_vnd`` / ``modeled_vnd``) carry numbers: what the
+    oracle did verify, a lower bound. ``assumptions`` maps every assumption ID this run used to
+    its edge, rationale and the paths it affects in THIS run (AC-EV-02)."""
+    complete = rep.evidence == "complete"
+    verified, conditional = _verified_vnd(rep), _conditional_vnd(rep)
     return {
-        "evidence": "unverified" if rep.unverified_hops else "complete",
+        "evidence": rep.evidence,
         "unverified_hops": list(rep.unverified_hops),
+        "evidence_gap_hops": sorted(h.playbook for h in rep.hops if h.evidence_gaps),
         "verified_hops": len(rep.verified),
         "observed_vnd": {k: v for k, v in rep.observed_impact.totals_vnd.items() if v},
         "modeled_vnd": {k: v for k, v in rep.modeled_impact.totals_vnd.items() if v},
-        "verified_realized_vnd": _verified_vnd(rep),
-        "conditional_realized_vnd": _conditional_vnd(rep),
-        "assumptions": sorted(rep.assumptions),
+        "verified_realized_vnd": verified if complete else None,
+        "conditional_realized_vnd": conditional if complete else None,
+        "verified_measured_vnd": verified,
+        "conditional_measured_vnd": conditional,
+        "assumptions": {k: {**v, "affects": list(v.get("affects", []))} for k, v in rep.assumptions.items()},
     }
+
+
+def _hop_vnd(h: HopResult) -> int:
+    return sum(h.impact.totals_vnd.get(k, 0) for k in REALIZED) if h.status == VERIFIED else 0
+
+
+def _cls(h: HopResult) -> str:
+    return "conditional" if h.depends_on_modeled else "verified"
+
+
+def _attribute(prev: "ChainReport", rep: "ChainReport", cls: str):
+    """Measured reduction of one ranking's exposure from ``prev`` to ``rep``.
+
+    A hop verified in both runs whose class changed (an alternate grant route moved it between
+    observed and modeled) is RECLASSIFIED, not removed: it is left out of both sides and
+    reported. Returns (removed_vnd, credited hops, reclassified entries)."""
+    p = {h.playbook: h for h in prev.hops if h.status == VERIFIED}
+    r = {h.playbook: h for h in rep.hops if h.status == VERIFIED}
+    moved = {pid for pid in p.keys() & r.keys() if _cls(p[pid]) != _cls(r[pid])}
+    reclassified = [{"hop": pid, "from": _cls(p[pid]), "to": _cls(r[pid]), "vnd": _hop_vnd(r[pid])}
+                    for pid in sorted(moved) if cls in (_cls(p[pid]), _cls(r[pid]))]
+    before = sum(_hop_vnd(h) for pid, h in p.items() if _cls(h) == cls and pid not in moved)
+    after = sum(_hop_vnd(h) for pid, h in r.items() if _cls(h) == cls and pid not in moved)
+    credited = sorted(pid for pid, h in p.items() if _cls(h) == cls and pid not in moved
+                      and _hop_vnd(h) > (_hop_vnd(r[pid]) if pid in r else 0))
+    return before - after, credited, reclassified
 
 
 class ControlStep(BaseModel):
     control: str
     effort: int
-    removed_vnd: int                              # vs the step before it, in this ranking's metric
+    removed_vnd: int                              # measured delta vs the step before, this ranking's class
+    evidence: str = "complete"                    # "incomplete" if either run lacked evidence
     hops_blocked: list[str] = Field(default_factory=list)   # verified before this step, not after
     assumptions: list[str] = Field(default_factory=list)    # conditional ranking: assumptions the removed exposure rests on
+    reclassified: list[dict] = Field(default_factory=list)  # hops that changed class: not credited
     residual: dict = Field(default_factory=dict)  # exposure with this control added to the set
 
 
@@ -322,39 +415,54 @@ class ChainWhatIf(BaseModel):
     # Conditional Exposure Ranking: greedy over modeled-path realized VND, with assumption IDs.
     conditional_ranking: list[ControlStep] = Field(default_factory=list)
     assumptions: dict[str, dict] = Field(default_factory=dict)   # from the baseline chain
+    # "complete" or "incomplete" per ranking: incomplete if a measured run lacked evidence or a
+    # candidate control could not be measured (its re-run produced new unverified hops).
+    ranking_evidence: dict[str, str] = Field(default_factory=dict)
+    unmeasured_controls: list[str] = Field(default_factory=list)
     residual_all: dict = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
 
 
 async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecosystem,
-                  metric, conditional: bool) -> list[ControlStep]:
-    """Greedy marginal-reduction-per-effort ordering for one exposure metric, recomputed
-    after every pick by re-executing the whole chain (so cascades count)."""
+                  cls: str) -> tuple[list[ControlStep], bool, set[str]]:
+    """Greedy marginal-reduction-per-effort ordering for one exposure class ("verified" or
+    "conditional"), recomputed after every pick by re-executing the whole chain (so cascades
+    count). Returns (steps, complete, unmeasured controls)."""
+    metric = _verified_vnd if cls == "verified" else _conditional_vnd
     chosen: list[str] = []
     prev = base
     steps: list[ControlStep] = []
+    complete = base.evidence == "complete"
+    unmeasured: set[str] = set()
     while metric(prev) > 0:
         best = None
         for c in (c for c in all_controls if c not in chosen):
             rep = await chain(chosen + [c])
-            if set(rep.unverified_hops) - set(prev.unverified_hops):
-                continue  # exposure that vanished for lack of evidence is not credited to a control
-            removed = metric(prev) - metric(rep)
+            if set(rep.missing_evidence) - set(prev.missing_evidence):
+                unmeasured.add(c)  # exposure that vanished for lack of evidence is not credited
+                complete = False
+                continue
+            removed, credited, reclassified = _attribute(prev, rep, cls)
             key = (removed / max(1, eco.effort(c)), removed, len(prev.verified) - len(rep.verified))
             if removed > 0 and (best is None or key > best[0]):
-                best = (key, c, rep, removed)
+                best = (key, c, rep, removed, credited, reclassified)
         if best is None:
             break
-        _, c, rep, removed = best
-        blocked = sorted(set(prev.verified) - set(rep.verified))
-        # The removed conditional exposure came from the hops this control stopped verifying.
-        used = sorted({a for h in prev.hops if h.playbook in blocked for a in h.assumptions}) \
-            if conditional else []
+        _, c, rep, removed, credited, reclassified = best
+        by_id = {h.playbook: h for h in prev.hops}
+        # The removed conditional exposure rests on the assumptions of the hops it came from.
+        used = sorted({a for pid in credited for a in by_id[pid].assumptions}) \
+            if cls == "conditional" else []
+        step_ok = prev.evidence == "complete" and rep.evidence == "complete"
+        complete = complete and step_ok
         steps.append(ControlStep(control=c, effort=eco.effort(c), removed_vnd=removed,
-                                 hops_blocked=blocked, assumptions=used, residual=_exposure(rep)))
+                                 evidence="complete" if step_ok else "incomplete",
+                                 hops_blocked=sorted(set(prev.verified) - set(rep.verified)),
+                                 assumptions=used, reclassified=reclassified,
+                                 residual=_exposure(rep)))
         chosen.append(c)
         prev = rep
-    return steps
+    return steps, complete, unmeasured
 
 
 async def chain_what_if(
@@ -385,13 +493,17 @@ async def chain_what_if(
 
     base = await chain([])
     all_controls = list(eco.controls) or control_plane.active() or list(control_plane.CONTROLS)
-    verified = await _greedy(chain, base, all_controls, eco, _verified_vnd, conditional=False)
-    conditional = await _greedy(chain, base, all_controls, eco, _conditional_vnd, conditional=True)
+    verified, v_ok, v_skip = await _greedy(chain, base, all_controls, eco, "verified")
+    conditional, c_ok, c_skip = await _greedy(chain, base, all_controls, eco, "conditional")
     residual_all = await chain(all_controls)
     return ChainWhatIf(
         breach_id=profile.id, baseline=_exposure(base),
         verified_ranking=verified, conditional_ranking=conditional,
-        assumptions=base.assumptions, residual_all=_exposure(residual_all),
+        assumptions=base.assumptions,
+        ranking_evidence={"verified": "complete" if v_ok else "incomplete",
+                          "conditional": "complete" if c_ok else "incomplete"},
+        unmeasured_controls=sorted(v_skip | c_skip),
+        residual_all=_exposure(residual_all),
         notes=[
             "Verified Exposure Ranking (default): at each step the control removing the most "
             "observed-path realized VND (unauthorized_transfer + financial_loss) per effort point.",
@@ -401,8 +513,11 @@ async def chain_what_if(
             "Observed and modeled figures are reported apart and never summed into one total.",
             "Each step is re-measured by re-executing the whole chain from a reset state (so "
             "cascades count); this is a greedy order within the tested model, not a global optimum.",
-            f"A residual of 0 or a blocked hop holds {SCOPE_CAVEAT} only; with unverified hops "
-            "(evidence: unverified) the figures are lower bounds and are not reported as zero.",
+            f"A residual of 0 or a blocked hop holds {SCOPE_CAVEAT} only. With missing evidence "
+            "the realized totals are null (unverified), the measured subtotals and step deltas "
+            "are lower-bound measurements, and an incomplete ranking is marked incomplete.",
+            "A hop that stays verified but changes class under a control (an alternate route "
+            "moved it between observed and modeled) is listed as reclassified, never credited.",
             "Effort points (S=1, M=2, L=3) come from the ecosystem model and never change a verdict.",
         ],
     )

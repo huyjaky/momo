@@ -184,7 +184,8 @@ async def test_insufficient_evidence_is_unverified_never_zero(monkeypatch, tmp_p
     rep = await chain_what_if(JUNIOR, ECO)
     for e in (rep.baseline, rep.residual_all):
         assert e["evidence"] == "unverified" and "P7" in e["unverified_hops"]
-    assert rep.baseline["conditional_realized_vnd"] == 0       # nothing was verified ...
+        assert e["conditional_realized_vnd"] is None, "unknown, never a numeric zero"
+    assert rep.baseline["conditional_measured_vnd"] == 0       # nothing was verified ...
     assert rep.conditional_ranking == []                       # ... so nothing is credited
     assert [s.control for s in rep.verified_ranking] == ["server_side_price"]
 

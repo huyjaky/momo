@@ -8,7 +8,9 @@ import {
   runChainWhatIf,
   fmtVnd,
   fmtExposure,
+  missingEvidence,
   SCOPE_CAVEAT,
+  type Assumption,
   type ChainPlanner,
   type ChainProfile,
   type ChainReport,
@@ -141,6 +143,9 @@ function HopRow({ h, pivot, last }: { h: HopResult; pivot: string | null; last: 
         {h.status === "unverified" && h.reason ? (
           <p className="mt-2 text-[12px] text-sig-amber/90">insufficient evidence · {h.reason}</p>
         ) : null}
+        {h.status === "verified" && h.evidence_gaps.length > 0 ? (
+          <p className="mt-2 text-[12px] text-sig-amber/90">evidence gap · {h.reason}</p>
+        ) : null}
         {h.proposed_by === "llm" && h.hypothesis ? (
           <p className="mt-2 flex items-start gap-1.5 text-[12px] italic text-iris-300/90">
             <Sparkle size={12} weight="fill" className="mt-0.5 shrink-0" />
@@ -172,9 +177,24 @@ function SummaryCell({
   );
 }
 
-function CascadeTable({ steps, conditional }: { steps: ControlStep[]; conditional: boolean }) {
+function CascadeTable({
+  steps,
+  conditional,
+  incomplete,
+}: {
+  steps: ControlStep[];
+  conditional: boolean;
+  incomplete: boolean;
+}) {
   if (steps.length === 0) {
-    return <p className="px-4 py-3 text-[12.5px] text-fg-dim">No control reduces this exposure.</p>;
+    return incomplete ? (
+      <p className="px-4 py-3 text-[12.5px] text-sig-amber">
+        Incomplete: no control reduced the measured exposure, but evidence is missing, so this is not a complete
+        result.
+      </p>
+    ) : (
+      <p className="px-4 py-3 text-[12.5px] text-fg-dim">No control reduces this exposure.</p>
+    );
   }
   return (
     <div className="overflow-x-auto">
@@ -201,6 +221,14 @@ function CascadeTable({ steps, conditional }: { steps: ControlStep[]; conditiona
                 </td>
                 <td className={`px-3 py-3 text-right tnum font-semibold ${conditional ? "text-sig-amber" : "text-sig-green"}`}>
                   {fmtVnd(s.removed_vnd)}
+                  {s.evidence !== "complete" ? (
+                    <div className="text-[11px] font-normal text-sig-amber">measured delta · incomplete evidence</div>
+                  ) : null}
+                  {s.reclassified.map((m) => (
+                    <div key={m.hop} className="text-[11px] font-normal text-fg-dim">
+                      {m.hop} reclassified {m.from} → {m.to} ({fmtVnd(m.vnd)}, not credited)
+                    </div>
+                  ))}
                 </td>
                 <td className="px-3 py-3">
                   <div className="flex flex-wrap gap-1">
@@ -282,12 +310,14 @@ export default function ChainPage() {
 
   const verified = report?.hops.filter((h) => h.status === "verified") ?? [];
   const pivot = report ? pivotOf(report) : null;
-  const observedRealized =
-    (report?.observed_impact.totals_vnd.unauthorized_transfer ?? 0) +
-    (report?.observed_impact.totals_vnd.financial_loss ?? 0);
-  const modeledRealized =
-    (report?.modeled_impact.totals_vnd.unauthorized_transfer ?? 0) +
-    (report?.modeled_impact.totals_vnd.financial_loss ?? 0);
+  const missing = report ? missingEvidence(report.exposure) : [];
+  // Baseline assumptions, plus any that only appear after a control (with their paths).
+  const allAssumptions: Record<string, Assumption & { after?: boolean }> = { ...(whatif?.assumptions ?? {}) };
+  for (const s of [...(whatif?.verified_ranking ?? []), ...(whatif?.conditional_ranking ?? [])]) {
+    for (const [id, a] of Object.entries(s.residual.assumptions)) {
+      if (!(id in allAssumptions)) allAssumptions[id] = { ...a, after: true };
+    }
+  }
 
   return (
     <>
@@ -367,17 +397,13 @@ export default function ChainPage() {
                 tone="text-fg"
               />
               <SummaryCell
-                value={fmtExposure(observedRealized, report.unverified_hops)}
+                value={fmtExposure(report.exposure.verified_realized_vnd, report.exposure.verified_measured_vnd)}
                 label="verified money reachable"
-                sub={
-                  report.unverified_hops.length
-                    ? `observed paths only · no evidence for ${report.unverified_hops.join(", ")}`
-                    : "observed paths only"
-                }
+                sub={missing.length ? `observed paths only · no evidence for ${missing.join(", ")}` : "observed paths only"}
                 tone="text-sig-amber"
               />
               <SummaryCell
-                value={fmtExposure(modeledRealized, report.unverified_hops)}
+                value={fmtExposure(report.exposure.conditional_realized_vnd, report.exposure.conditional_measured_vnd)}
                 label="conditional money reachable"
                 sub={`modeled paths · ${Object.keys(report.assumptions ?? {}).length} assumption(s) · not added to verified`}
                 tone="text-fg-muted"
@@ -448,20 +474,20 @@ export default function ChainPage() {
                   <div className="flex flex-wrap items-stretch divide-y divide-line border-b border-line sm:divide-x sm:divide-y-0">
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-sig-amber">
-                        {fmtExposure(whatif.baseline.verified_realized_vnd, whatif.baseline.unverified_hops)}
+                        {fmtExposure(whatif.baseline.verified_realized_vnd, whatif.baseline.verified_measured_vnd)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">baseline verified exposure (observed paths)</div>
                     </div>
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-fg-muted">
-                        {fmtExposure(whatif.baseline.conditional_realized_vnd, whatif.baseline.unverified_hops)}
+                        {fmtExposure(whatif.baseline.conditional_realized_vnd, whatif.baseline.conditional_measured_vnd)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">baseline conditional exposure (modeled paths)</div>
                     </div>
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-sig-green">
-                        {fmtExposure(whatif.residual_all.verified_realized_vnd, whatif.residual_all.unverified_hops)} /{" "}
-                        {fmtExposure(whatif.residual_all.conditional_realized_vnd, whatif.residual_all.unverified_hops)}
+                        {fmtExposure(whatif.residual_all.verified_realized_vnd, whatif.residual_all.verified_measured_vnd)} /{" "}
+                        {fmtExposure(whatif.residual_all.conditional_realized_vnd, whatif.residual_all.conditional_measured_vnd)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">
                         residual verified / conditional, all controls · {SCOPE_CAVEAT}
@@ -470,17 +496,37 @@ export default function ChainPage() {
                   </div>
                   <h3 className="px-4 pt-3 text-[12px] font-semibold uppercase tracking-wide text-fg-dim">
                     Verified Exposure Ranking (default)
+                    {whatif.ranking_evidence.verified === "incomplete" ? (
+                      <span className="ml-2 text-sig-amber">· incomplete: evidence missing</span>
+                    ) : null}
                   </h3>
-                  <CascadeTable steps={whatif.verified_ranking} conditional={false} />
+                  <CascadeTable
+                    steps={whatif.verified_ranking}
+                    conditional={false}
+                    incomplete={whatif.ranking_evidence.verified === "incomplete"}
+                  />
                   <h3 className="px-4 pt-3 text-[12px] font-semibold uppercase tracking-wide text-fg-dim">
                     Conditional Exposure Ranking · holds only if the listed assumptions hold
+                    {whatif.ranking_evidence.conditional === "incomplete" ? (
+                      <span className="ml-2 text-sig-amber">· incomplete: evidence missing</span>
+                    ) : null}
                   </h3>
-                  <CascadeTable steps={whatif.conditional_ranking} conditional />
-                  {Object.keys(whatif.assumptions).length > 0 ? (
+                  <CascadeTable
+                    steps={whatif.conditional_ranking}
+                    conditional
+                    incomplete={whatif.ranking_evidence.conditional === "incomplete"}
+                  />
+                  {whatif.unmeasured_controls.length > 0 ? (
+                    <p className="px-4 pt-2 text-[12px] text-sig-amber">
+                      Not measurable (re-run lacked evidence): {whatif.unmeasured_controls.join(", ")}
+                    </p>
+                  ) : null}
+                  {Object.keys(allAssumptions).length > 0 ? (
                     <ul className="px-4 pt-2 text-[12px] leading-relaxed text-fg-dim">
-                      {Object.entries(whatif.assumptions).map(([id, a]) => (
+                      {Object.entries(allAssumptions).map(([id, a]) => (
                         <li key={id}>
-                          <span className="font-mono text-fg-muted">{id}</span> {a.rationale} (affects {a.affects.join(", ")})
+                          <span className="font-mono text-fg-muted">{id}</span> {a.rationale} (affects{" "}
+                          {a.affects.join(", ")}){a.after ? " · appears only after controls" : ""}
                         </li>
                       ))}
                     </ul>

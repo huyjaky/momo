@@ -107,9 +107,19 @@ def chain(
         gr = f"  grants {', '.join(h.granted)}" if h.granted else ""
         why = f"  ({h.reason})" if h.reason else ""
         typer.echo(f"  [{h.status:11}] {h.playbook} {h.boundary}{by}{gr}{flag}{why}")
-    lower = "  [lower bound: unverified hops]" if rep.unverified_hops else ""
-    typer.echo(f"observed-path impact: {money(rep.observed_impact.totals_vnd)}{lower}")
-    typer.echo(f"modeled-path impact:  {money(rep.modeled_impact.totals_vnd)}  (assumed propagation){lower}")
+    if rep.evidence == "complete":
+        typer.echo(f"observed-path impact: {money(rep.observed_impact.totals_vnd)}")
+        typer.echo(f"modeled-path impact:  {money(rep.modeled_impact.totals_vnd)}  (assumed propagation)")
+    else:
+        # AC-EV-03: missing evidence is "unverified", never "none" or a complete total.
+        gap = f"unverified: no evidence for {', '.join(rep.missing_evidence)}"
+
+        def measured(totals: dict) -> str:
+            got = ", ".join(f"{k}={fmt_vnd(v)}" for k, v in totals.items() if v)
+            return f"measured subtotal {got} ({gap})" if got else f"no money measured ({gap})"
+
+        typer.echo(f"observed-path impact: {measured(rep.observed_impact.totals_vnd)}")
+        typer.echo(f"modeled-path impact:  {measured(rep.modeled_impact.totals_vnd)}  (assumed propagation)")
     typer.echo(f"blocked / unreachable hold {SCOPE_CAVEAT} only")
     for cat, names in rep.affected.items():
         typer.echo(f"affected {cat}: {', '.join(names)}")
@@ -135,9 +145,12 @@ def chain_whatif(
     rep = asyncio.run(chain_what_if(Path(root) / profile, Path(root) / ecosystem))
 
     def fig(e: dict, key: str) -> str:
-        # AC-EV-03: with insufficient evidence a figure is "unverified", never a bare zero.
-        if e["evidence"] == "unverified":
-            return f"unverified (>= {fmt_vnd(e[key])}; no evidence for {', '.join(e['unverified_hops'])})"
+        # AC-EV-03: with insufficient evidence a total is "unverified", never a bare zero.
+        if e[key] is None:
+            missing = sorted(set(e["unverified_hops"]) | set(e["evidence_gap_hops"]))
+            sub = e[key.replace("_realized_", "_measured_")]
+            got = f"measured subtotal {fmt_vnd(sub)}" if sub else "no money measured"
+            return f"unverified ({got}; no evidence for {', '.join(missing)})"
         return fmt_vnd(e[key])
 
     b = rep.baseline
@@ -145,19 +158,33 @@ def chain_whatif(
     typer.echo(f"Baseline: {b['verified_hops']} verified hops | verified (observed-path) realized "
                f"{fig(b, 'verified_realized_vnd')} | conditional (modeled-path) realized "
                f"{fig(b, 'conditional_realized_vnd')}  [never summed]")
-    for title, steps in (("Verified Exposure Ranking (default, observed paths only):", rep.verified_ranking),
-                         ("Conditional Exposure Ranking (modeled paths; holds only if the assumptions hold):",
-                          rep.conditional_ranking)):
-        typer.echo(title)
+    for kind, title, steps in (
+            ("verified", "Verified Exposure Ranking (default, observed paths only)", rep.verified_ranking),
+            ("conditional", "Conditional Exposure Ranking (modeled paths; holds only if the assumptions hold)",
+             rep.conditional_ranking)):
+        incomplete = rep.ranking_evidence.get(kind) == "incomplete"
+        typer.echo(f"{title}{' [INCOMPLETE: evidence missing]' if incomplete else ''}:")
         if not steps:
-            typer.echo("  (no control reduces this exposure)")
+            typer.echo("  (incomplete: no control reduced the measured exposure; this is not a complete result)"
+                       if incomplete else "  (no control reduces this exposure)")
         cum = 0
         for i, s in enumerate(steps, 1):
             cum += s.effort
             extra = f"  assumes: {', '.join(s.assumptions)}" if s.assumptions else ""
+            amount = (f"measured delta {fmt_vnd(s.removed_vnd)} (incomplete evidence)"
+                      if s.evidence != "complete" else f"removes {fmt_vnd(s.removed_vnd)}")
             typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
-                       f"removes {fmt_vnd(s.removed_vnd)}  blocks: {', '.join(s.hops_blocked) or '-'}{extra}")
-    for aid, a in rep.assumptions.items():
+                       f"{amount}  blocks: {', '.join(s.hops_blocked) or '-'}{extra}")
+            for m in s.reclassified:
+                typer.echo(f"       reclassified {m['hop']}: {m['from']} -> {m['to']} "
+                           f"({fmt_vnd(m['vnd'])}, not credited)")
+    if rep.unmeasured_controls:
+        typer.echo(f"Not measurable (re-run lacked evidence): {', '.join(rep.unmeasured_controls)}")
+    listed = dict(rep.assumptions)
+    for s in rep.verified_ranking + rep.conditional_ranking:
+        for aid, a in s.residual.get("assumptions", {}).items():
+            listed.setdefault(aid, {**a, "rationale": f"{a['rationale']} [appears after controls]"})
+    for aid, a in listed.items():
         typer.echo(f"  {aid}: {a['rationale']} (affects {', '.join(a['affects'])})")
     r = rep.residual_all
     typer.echo(f"Residual with all controls: verified {fig(r, 'verified_realized_vnd')}, "

@@ -62,10 +62,16 @@ export function fmtVnd(amount: number): string {
   return amount.toLocaleString("vi-VN") + " ₫";
 }
 
-/** An exposure figure that may lack evidence: "unverified" (with the floor), never a bare zero. */
-export function fmtExposure(amount: number, unverifiedHops: string[]): string {
-  if (unverifiedHops.length === 0) return fmtVnd(amount);
-  return amount > 0 ? `≥ ${fmtVnd(amount)} · unverified` : "unverified";
+/** An exposure total that may lack evidence: a null total is "unverified" (with the measured
+ *  subtotal when there is one), never a bare zero. */
+export function fmtExposure(realized: number | null, measured: number): string {
+  if (realized !== null) return fmtVnd(realized);
+  return measured > 0 ? `unverified · ${fmtVnd(measured)} measured` : "unverified";
+}
+
+/** Hops whose evidence is incomplete in an exposure vector. */
+export function missingEvidence(e: Exposure): string[] {
+  return Array.from(new Set([...e.unverified_hops, ...e.evidence_gap_hops])).sort();
 }
 
 /** Blocked / unreachable / a zero residual are claims bounded by this, never absolute. */
@@ -202,7 +208,8 @@ export interface HopResult {
   grant_basis: string;
   depends_on_modeled: boolean;
   assumptions: string[]; // modeled-edge assumption IDs this hop relies on
-  reason: string; // why a hop is unverified
+  reason: string; // why evidence is missing (unverified, or verified with gaps)
+  evidence_gaps: string[]; // targeted invariants with no oracle verdict
   impact: FinancialImpact;
   proposed_by: string; // "llm" | "deterministic"
   hypothesis: string;
@@ -213,14 +220,17 @@ export type ChainPlanner = "deterministic" | "llm";
 
 export interface ChainReport {
   breach_id: string;
-  start_capabilities: string[];
+  start_capabilities: string[]; // the assumed foothold only
+  acquired_capabilities: string[]; // granted by verified hops
   hops: HopResult[];
   observed_impact: FinancialImpact;
   modeled_impact: FinancialImpact;
   boundaries_crossed: string[];
   affected: Record<string, string[]>;
   assumptions: Record<string, Assumption>;
-  unverified_hops: string[]; // non-empty => every exposure figure is a lower bound
+  unverified_hops: string[];
+  evidence: "complete" | "unverified"; // unverified => impact totals are measured subtotals
+  exposure: Exposure;
   planner: string;
   notes: string[];
 }
@@ -232,31 +242,50 @@ export interface Assumption {
   affects: string[];
 }
 
+/** Exposure of one chain run. Realized totals are null when evidence is incomplete. */
+export interface Exposure {
+  evidence: "complete" | "unverified";
+  unverified_hops: string[];
+  evidence_gap_hops: string[];
+  verified_hops: number;
+  observed_vnd: Record<string, number>; // measured, per kind
+  modeled_vnd: Record<string, number>; // measured, per kind
+  verified_realized_vnd: number | null;
+  conditional_realized_vnd: number | null;
+  verified_measured_vnd: number; // what the oracle verified: a lower bound if unverified
+  conditional_measured_vnd: number;
+  assumptions: Record<string, Assumption>; // assumptions used in this run, with affected paths
+}
+
+export interface Reclassified {
+  hop: string;
+  from: "verified" | "conditional";
+  to: "verified" | "conditional";
+  vnd: number;
+}
+
 export interface ControlStep {
   control: string;
   effort: number;
-  removed_vnd: number;
+  removed_vnd: number; // measured delta in this ranking's class
+  evidence: "complete" | "incomplete";
   hops_blocked: string[];
   assumptions: string[];
-  residual: {
-    evidence: "complete" | "unverified";
-    unverified_hops: string[];
-    verified_hops: number;
-    observed_vnd: Record<string, number>;
-    modeled_vnd: Record<string, number>;
-    verified_realized_vnd: number;
-    conditional_realized_vnd: number;
-    assumptions: string[];
-  };
+  reclassified: Reclassified[]; // changed class under this control: not credited
+  residual: Exposure;
 }
+
+export type RankingEvidence = "complete" | "incomplete";
 
 export interface ChainWhatIf {
   breach_id: string;
-  baseline: ControlStep["residual"];
+  baseline: Exposure;
   verified_ranking: ControlStep[];
   conditional_ranking: ControlStep[];
   assumptions: Record<string, Assumption>;
-  residual_all: ControlStep["residual"];
+  ranking_evidence: { verified: RankingEvidence; conditional: RankingEvidence };
+  unmeasured_controls: string[];
+  residual_all: Exposure;
   notes: string[];
 }
 

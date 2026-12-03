@@ -45,13 +45,20 @@ verified control ranking. The rationale and competitive research are in
   The **Verified Exposure Ranking** (default) counts observed-path hops only; the
   **Conditional Exposure Ranking** counts hops reached through a modeled edge and names the
   assumption IDs (`A-<primitive>`) it rests on. The two are never summed. Only
-  oracle-verified hops carry money. A hop with no oracle verdict (run failed, no invariant,
-  no executable primitive, or it needs a grant only such a hop gives) is `unverified`, and
-  every figure of that chain is then shown as `unverified`, never as zero. Blocked,
-  unreachable and a zero residual hold "within the tested model, scope and budget" only.
+  oracle-verified hops carry money. A hop with no oracle verdict (run failed or exceeded its
+  `HOP_BUDGET_S` deadline, a targeted check missing or crashed, no executable primitive, or
+  it needs a grant only such a hop gives) is `unverified`, and its sandbox writes are rolled
+  back. Then the realized totals are `null` and shown as `unverified`, never as zero; the
+  `*_measured_vnd` subtotals and step deltas are labelled as measurements, and a ranking is
+  marked `incomplete`. A hop that changes between observed and modeled under a control is
+  listed as `reclassified` and is not credited as removed. Blocked, unreachable and a zero
+  residual hold "within the tested model, scope and budget" only.
   API change: the what-if's `greedy`, `realized_vnd` and `realized_removed_vnd` fields are
   replaced by `verified_ranking` / `conditional_ranking`, `verified_realized_vnd` /
-  `conditional_realized_vnd` (plus `evidence`, `unverified_hops`) and `removed_vnd`.
+  `conditional_realized_vnd` (nullable, plus `*_measured_vnd`, `evidence`, `unverified_hops`,
+  `evidence_gap_hops` and an `assumptions` mapping per run), `ranking_evidence`,
+  `unmeasured_controls` and `removed_vnd`. Chain reports add `evidence`, `exposure` and
+  `acquired_capabilities`; `start_capabilities` is now the starting foothold only.
 - **LLM chain planner** (`minired/chain_planner.py`): an optional LLM proposes the chain's
   hop order (AI generates); the oracle still verifies each hop and capabilities are granted
   only on a verified hop (code decides). Falls back to the deterministic planner with no
