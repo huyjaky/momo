@@ -31,7 +31,25 @@ verified control ranking. The rationale and competitive research are in
 - **Control plane + what-if** (`sandbox_target/app/controls.py`, `minired/whatif.py`):
   9 controls, one per seeded vulnerability. Their state is a Python API only, so
   nothing reachable over HTTP can change it.
-- `conda run -n minired python -m pytest tests/ -q` → **108 passed**
+- **Evidence-aware, regression-gated what-if** (`minired/chain.py`, `minired/regression.py`):
+  each verified hop is `fully_verified` (every enabling grant observed) or
+  `locally_verified` (rests on a modeled edge). Both chained what-if rankings
+  (Verified and Conditional, see FR-09) are gated by business regression. Every control has one positive-path
+  check (honest checkout, a single valid refund, the owning tenant opening its own
+  mini-app …). A control that breaks its check is rejected and never ranked, and the
+  recommended set is re-checked with all of its controls on together.
+- **AI ecosystem reasoning slice** (`minired/ecosystem_reasoner.py`,
+  `python -m minired.cli ecosystem-reason`): an LLM reads a synthetic context document
+  (`config/ecosystem/context/`) and proposes trust edges, each with a verbatim quote.
+  Code accepts an edge only if its primitive and capability are known and the quote is
+  really in the document. Accepted edges are `hypothesized` until a human approves them.
+  Results are scored against a held-out truth file next to two deterministic baselines
+  (the static model and a lexical reader). Without an LLM key, the LLM row reports
+  "unavailable" and nothing is faked.
+- `conda run -n minired python -m pytest tests/ -q` → **217 passed** (6 CLI tests symlink a temp `config/`, which on Windows
+  needs Developer Mode). A fresh env from
+  `pip install -e .[dev]` collects all of them (boto3 + moto are pinned in `[dev]` and
+  `environment.yml`).
 - Every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…` plus the observed VND.
 
 - **Cross-system chained assessment** (`minired/chain.py`, `minired/ecosystem.py`): an
@@ -128,6 +146,32 @@ grants capabilities only when verified, so the LLM cannot invent propagation. Wi
 configured it falls back to the deterministic planner, so the loop never breaks. Configure a
 provider with `MINIRED_LLM_*` (see `.env.example`).
 
+### Microservice topology + request-trace diagrams
+**Failure cascade** (`minired/cascade.py`, `web/components/FailureCascade.tsx`; on `/chain`
+and `/campaigns`): an animated playback of what each injected fault does. For every stage
+it shows where the fault entered, the requests the gateway forwarded, the business rule
+that broke, the damage, and what it handed over to open the next service. Services turn
+red one by one while a damage meter climbs, keeping each impact kind separate. Everything
+comes from the run itself. "Compromised" means an invariant broke through that service;
+the processes keep running, so the collapse is one of integrity, not uptime.
+
+The sandbox runs as **nine domain microservices behind an API gateway**
+(`src/sandbox_target/app/services.py`): `wallet-svc`, `checkout-svc`, `settlement-svc`,
+`kyc-svc`, `promo-svc`, `miniapp-registry-svc`, `assistant-svc`, `memory-svc` and
+`holds-svc`, each owning its own state namespace and datastore. The gateway (`main.app`)
+forwards every request to its owning service over HTTP and records one span per hop,
+tagged with the attacker's `X-RedTeam-Session-ID`. `GET /topology` lists the services.
+
+Every campaign and chain report now carries two **Mermaid** diagrams built only from those
+spans (`minired/diagram.py`): a **service map** (which microservices each playbook reached,
+red = oracle-verified breach, green = blocked by a control) and a **sequence diagram**
+(attacker → gateway → service → datastore, one shaded block per hop). The console renders
+both in a *Request trace* panel on `/chain` (with a per-hop focus) and `/campaigns`.
+Honest scope: services share one process (in-process ASGI), so the control plane and
+what-if keep working; it is a realistic topology and request path, not a distributed
+system. Run one service alone with
+`python -m sandbox_target.app.services wallet-svc --port 8101`.
+
 ### Control-prioritisation benchmark (R0.7, pilot)
 ```bash
 python -m minired.benchmark --config config/benchmark/r07_pilot.yaml --out docs/benchmarks/r07
@@ -141,7 +185,7 @@ chain; the isolated RedRadius arm ranks on all registered primitives, whatever t
 Strategies are pluggable (`minired.benchmark.register_strategy`). Results:
 [docs/benchmarks/r07/SUMMARY.md](docs/benchmarks/r07/SUMMARY.md). A pilot on two synthetic
 scenarios, not a general result. One run per process at a time. Legitimate-flow pass rate is
-`not measured` until the FR-11 regression gate exists.
+`not measured` by the benchmark yet (the chain what-if now applies the business regression gate).
 
 The engine is **pluggable**: playbooks and their invariant checks self-register,
 routers auto-discover, and the planner/oracle are data-driven — **adding a playbook
@@ -225,7 +269,7 @@ cp .env.example .env     # MINIRED_ANTHROPIC_API_KEY — optional for the determ
 ```bash
 # 1. All self-checks (per-playbook e2e + momo_sim + dashboard + contracts)
 conda run -n minired python -m pytest tests/ -q
-#   => 108 passed
+#   => 217 passed
 
 # 2. Run one playbook campaign end-to-end; prints a CONFIRMED finding + a PoC cURL
 conda run -n minired python -m minired.cli run config/campaigns/refund_race.yaml

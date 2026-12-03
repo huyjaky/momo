@@ -188,6 +188,9 @@ def chain_whatif(
             for m in s.reclassified:
                 typer.echo(f"       reclassified {m['hop']}: {m['from']} -> {m['to']} "
                            f"({fmt_vnd(m['vnd'])}, not credited)")
+    for x in rep.rejected:
+        typer.echo(f"Rejected (business regression): {x.control} - {x.reason}")
+    typer.echo(f"Combined regression with recommended set: {'pass' if rep.combined_regression_passed else 'FAIL'}")
     if rep.unmeasured_controls:
         typer.echo(f"Not measurable (re-run lacked evidence): {', '.join(rep.unmeasured_controls)}")
     r = rep.residual_all
@@ -210,6 +213,40 @@ def chain_whatif(
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{rep.breach_id}-whatif.json").write_text(rep.model_dump_json(indent=2), encoding="utf-8")
     typer.echo(f"artifacts -> {out / (rep.breach_id + '-whatif.json')}")
+
+
+_CTX = "config/ecosystem/context/superapp_ops_notes.md"
+
+
+@app.command("ecosystem-reason")
+def ecosystem_reason(
+    context: str = typer.Option(_CTX, help="Free-text ecosystem context document."),
+    truth: str = typer.Option(_CTX.replace(".md", ".truth.yaml"), help="Held-out truth (scoring only)."),
+    ecosystem: str = typer.Option(_ECO, help="Ecosystem trust model YAML."),
+    no_llm: bool = typer.Option(False, help="Run the deterministic baselines only."),
+    root: str = ".",
+):
+    """LLM proposes trust edges with source quotes; code validates; scored vs baselines."""
+    from .ecosystem import load_ecosystem
+    from .ecosystem_reasoner import reason
+
+    rep = reason(load_ecosystem(Path(root) / ecosystem), Path(root) / context, Path(root) / truth,
+                 use_llm=not no_llm)
+    for r in rep.results:
+        if not r.available:
+            typer.echo(f"[{r.proposer}] unavailable: {r.note}")
+            continue
+        m = r.metrics
+        typer.echo(f"[{r.proposer}] precision {m.precision} recall {m.recall} f1 {m.f1} "
+                   f"(accepted {len(r.accepted)}, rejected {len(r.rejected)})")
+        for e in r.accepted:
+            typer.echo(f"    {e.primitive} -> {e.grant}  [{e.status}]")
+        for x in r.rejected:
+            typer.echo(f"    REJECTED {x.proposal.primitive} {x.proposal.grants}: {x.reason}")
+    out = Path(root) / "artifacts" / "ecosystem"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "reasoning.json").write_text(rep.model_dump_json(indent=2), encoding="utf-8")
+    typer.echo(f"Edges are hypotheses until a human approves them. artifacts -> {out / 'reasoning.json'}")
 
 
 @app.command()

@@ -1,0 +1,11 @@
+# Held-out ground truth for superapp_ops_notes.md — NEVER shown to the reasoner.
+# The trust edges a careful reader should extract. Excluded on purpose:
+#   P8 -> wallet:refund   (the notes negate it — a lexical trap)
+#   P9 -> ledger:admin    (not a capability in the ecosystem model — must be rejected)
+#   P7 -> payments:hold   (in the static model, but these notes give no evidence for it)
+edges:
+  - {primitive: P7, grant: "merchant:tenantB:credentials"}
+  - {primitive: P7, grant: "wallet:refund"}
+  - {primitive: P8, grant: "user:victim:context"}
+  - {primitive: P4, grant: "promo:claim"}
+  - {primitive: P5, grant: "payments:hold"}

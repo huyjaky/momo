@@ -35,6 +35,8 @@ from sandbox_target.app import controls as control_plane
 from sandbox_target.app.main import app as sandbox_app
 from sandbox_target.app.state import STATE, reset_state
 
+from . import cascade as cascade_mod
+from . import diagram, regression
 from .attacks import ATTACKS
 from .chain_planner import get_chain_planner
 from .config_loader import load_breach_profile, read_structured
@@ -123,6 +125,11 @@ def assumption_id(primitive_id: str) -> str:
     """Stable ID of the modeled propagation edge granted by ``primitive_id`` (e.g. ``A-P7``)."""
     return f"A-{primitive_id}"
 
+# Evidence class of a VERIFIED hop. The local oracle check is real either way; the
+# difference is whether the hop's prerequisites were themselves observed.
+FULLY = "fully_verified"      # every prerequisite capability has observed provenance
+LOCALLY = "locally_verified"  # confirmed locally, but reached through a modeled grant
+
 
 class _ResetlessProxy(SafetyProxy):
     """A chain resets the sandbox once; a primitive's own ``POST /admin/reset`` must then
@@ -144,6 +151,7 @@ class HopResult(BaseModel):
     granted: list[str] = Field(default_factory=list)
     grant_basis: str = "observed"
     depends_on_modeled: bool = False
+    evidence: str = ""                            # fully_verified | locally_verified | blocked | unverified | unreachable
     assumptions: list[str] = Field(default_factory=list)  # modeled-edge assumption IDs this hop relies on
     reason: str = ""                              # why evidence is missing (UNVERIFIED, or gaps)
     evidence_gaps: list[str] = Field(default_factory=list)  # targeted invariants with no oracle verdict
@@ -151,6 +159,8 @@ class HopResult(BaseModel):
     proposed_by: str = "deterministic"            # who chose this hop: "llm" | "deterministic"
     hypothesis: str = ""                          # the planner's one-line reason for the hop
     order: int = 0                                # 1-based execution order (0 for unreachable)
+    trace: list[dict] = Field(default_factory=list)   # gateway spans: which microservices it hit
+    sequence_mermaid: str = ""                        # this hop alone, for a focused view
 
 
 class ChainReport(BaseModel):
@@ -174,10 +184,20 @@ class ChainReport(BaseModel):
     exposure: dict = Field(default_factory=dict)  # see _exposure(); realized totals null if unverified
     planner: str = "deterministic"               # which planner drove hop selection
     notes: list[str] = Field(default_factory=list)
+    sequence_mermaid: str = ""                   # Attacker -> gateway -> services, per hop
+    topology_mermaid: str = ""                   # service map coloured by hop outcome
+
+    evidence_counts: dict[str, int] = Field(default_factory=dict)   # hops per evidence class
+    cascade: list[cascade_mod.CascadeStep] = Field(default_factory=list)   # stage-by-stage failure playback
+    services: list[cascade_mod.ServiceNode] = Field(default_factory=list)
 
     @property
     def verified(self) -> list[str]:
         return [h.playbook for h in self.hops if h.status == VERIFIED]
+
+    @property
+    def fully_verified(self) -> list[str]:
+        return [h.playbook for h in self.hops if h.evidence == FULLY]
 
     @property
     def missing_evidence(self) -> list[str]:
@@ -226,8 +246,9 @@ def _restore(snapshot: dict) -> None:
     STATE.update(snapshot)
 
 
-async def _attempt(pb: str, invs: list[str], app):
-    """Run one primitive on the current sandbox state and adjudicate it.
+async def _attempt(pb: str, invs: list[str], app, rid: str = ""):
+    """Run one primitive on the current sandbox state and adjudicate it (``rid`` keys its
+    gateway spans).
     Returns (status, reason, violated, gaps, impact). No verdict (no invariant to check, or the
     run failed / ran out of budget) is insufficient evidence: UNVERIFIED, and its writes are
     rolled back so later hops cannot "verify" on them."""
@@ -241,7 +262,7 @@ async def _attempt(pb: str, invs: list[str], app):
             started = time.monotonic()
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                          base_url="http://sandbox", timeout=budget) as client:
-                proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
+                proxy = _ResetlessProxy(client, rid or f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
                 violated, gaps, impact = await asyncio.wait_for(_run_primitive(pb, proxy, invs), budget)
             elapsed = time.monotonic() - started
             if elapsed > budget:
@@ -500,7 +521,8 @@ async def run_chain(
                 # code decides: the deterministic oracle verifies the hop.
                 before_hop = copy.deepcopy(STATE)
                 n_writes = len(writes)
-                status, reason, violated, gaps, impact = await _attempt(edge.id, targets.get(edge.id, []), app)
+                rid = f"CHAIN-{uuid.uuid4().hex[:6]}"
+                status, reason, violated, gaps, impact = await _attempt(edge.id, targets.get(edge.id, []), app, rid)
                 if not observed_phase and STATE != before_hop:   # an UNVERIFIED hop was rolled back
                     writes.append(set(hop_assumptions))
                 confirmed = status == VERIFIED
@@ -513,7 +535,7 @@ async def run_chain(
                     assumptions=sorted(hop_assumptions), reason=reason,
                     evidence_gaps=gaps if confirmed else [], impact=impact,
                     proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
-                    order=step,
+                    order=step, trace=diagram.session_spans(rid),
                 )
                 hops.append(hop)
                 if status != UNVERIFIED:
@@ -576,7 +598,7 @@ async def run_chain(
     _defer_unverified(ecosystem, hops, remaining, caps, cap_assumptions, assumption_meta)
     for pid, edge in remaining.items():
         hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNREACHABLE,
-                              requires=list(edge.requires)))
+                              evidence=UNREACHABLE, requires=list(edge.requires)))
     # Verified/blocked hops keep their execution order (the path the planner drove);
     # unreachable hops trail, by id.
     hops.sort(key=lambda h: ({VERIFIED: 0, BLOCKED: 1, UNVERIFIED: 2, UNREACHABLE: 3}[h.status],
@@ -613,7 +635,17 @@ async def run_chain(
         notes.append("Hop order was proposed by an LLM planner (AI generates); every hop is still "
                      "verified by the deterministic oracle and grants capabilities only when "
                      "verified (code decides).")
+    for h in hops:  # evidence class: was the hop's own route observed, or a modeled grant?
+        h.evidence = (LOCALLY if h.depends_on_modeled else FULLY) if h.status == VERIFIED else h.status
+    ran = [h for h in hops if h.status in (VERIFIED, BLOCKED)]
+    groups = [(f"{h.playbook} · {h.status} · {', '.join(h.invariants_violated) or h.boundary}",
+               h.status, h.trace) for h in ran]
+    unreachable = [h.playbook for h in hops if h.status == UNREACHABLE]
+    for h, g in zip(ran, groups):
+        h.sequence_mermaid = diagram.sequence([g], actor=f"Attacker ({breach_id})")
     report = ChainReport(
+        sequence_mermaid=diagram.sequence(groups, actor=f"Attacker ({breach_id})", unreachable=unreachable),
+        topology_mermaid=diagram.topology(groups),
         breach_id=breach_id, start_capabilities=sorted(start),
         acquired_capabilities=sorted(caps - start),
         hops=hops, observed_impact=observed, modeled_impact=modeled,
@@ -624,6 +656,14 @@ async def run_chain(
         evidence="unverified" if missing else "complete",
         planner=chooser.name,
         notes=notes,
+        evidence_counts={k: sum(1 for h in hops if h.evidence == k)
+                         for k in (FULLY, LOCALLY, BLOCKED, UNVERIFIED, UNREACHABLE)},
+        cascade=cascade_mod.link([
+            cascade_mod.step(h.order, h.playbook, h.status, h.trace, h.invariants_violated, h.impact.items,
+                             evidence=h.evidence, boundary=h.boundary, enabled_by=h.enabled_by,
+                             granted=h.granted)
+            for h in ran]),
+        services=cascade_mod.services(),
     )
     report.exposure = _exposure(report)
     return report
@@ -671,6 +711,7 @@ def _exposure(rep: "ChainReport") -> dict:
         "unverified_hops": list(rep.unverified_hops),
         "evidence_gap_hops": sorted(h.playbook for h in rep.hops if h.evidence_gaps),
         "verified_hops": len(rep.verified),
+        "fully_verified_hops": len(rep.fully_verified),
         "observed_vnd": {k: v for k, v in rep.observed_impact.totals_vnd.items() if v},
         "modeled_vnd": {k: v for k, v in rep.modeled_impact.totals_vnd.items() if v},
         "verified_realized_vnd": verified if v_ev == "complete" else None,
@@ -716,6 +757,14 @@ class ControlStep(BaseModel):
     assumptions: list[str] = Field(default_factory=list)    # conditional ranking: assumptions the removed exposure rests on
     reclassified: list[dict] = Field(default_factory=list)  # hops that changed class: not credited
     residual: dict = Field(default_factory=dict)  # exposure with this control added to the set
+    regression_passed: bool = False               # legitimate operation still works with it on
+    regression_detail: str = ""
+    recommendation: str = ""                      # recommend | conditional (holds only if the modeled edge does)
+
+
+class RejectedControl(BaseModel):
+    control: str
+    reason: str
 
 
 class ChainWhatIf(BaseModel):
@@ -730,6 +779,8 @@ class ChainWhatIf(BaseModel):
     # candidate control could not be measured (its re-run produced new unverified hops).
     ranking_evidence: dict[str, str] = Field(default_factory=dict)
     unmeasured_controls: list[str] = Field(default_factory=list)
+    rejected: list[RejectedControl] = Field(default_factory=list)  # failed business regression -> never ranked
+    combined_regression_passed: bool = True       # every recommended control's check with the whole set on
     residual_all: dict = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
 
@@ -754,10 +805,11 @@ def _degraded(prev: "ChainReport", rep: "ChainReport", cls: str) -> list[str]:
 
 
 async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecosystem,
-                  cls: str) -> tuple[list[ControlStep], bool, set[str]]:
+                  cls: str, reg: dict) -> tuple[list[ControlStep], bool, set[str]]:
     """Greedy marginal-reduction-per-effort ordering for one exposure class ("verified" or
     "conditional"), recomputed after every pick by re-executing the whole chain (so cascades
-    count). Returns (steps, complete, unmeasured controls)."""
+    count). ``all_controls`` holds only controls that passed business regression (``reg``).
+    Returns (steps, complete, unmeasured controls)."""
     metric = _verified_vnd if cls == "verified" else _conditional_vnd
     chosen: list[str] = []
     prev = base
@@ -793,7 +845,10 @@ async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecos
                                                      if pid not in rep.verified
                                                      and pid not in rep.missing_evidence),
                                  assumptions=used, reclassified=reclassified,
-                                 residual=_exposure(rep)))
+                                 residual=_exposure(rep),
+                                 regression_passed=reg[c].recommendable,
+                                 regression_detail=f"{reg[c].operation}: {reg[c].detail}",
+                                 recommendation="recommend" if cls == "verified" else "conditional"))
         chosen.append(c)
         prev = rep
     return steps, complete, unmeasured
@@ -813,7 +868,10 @@ async def chain_what_if(
 
     Each candidate is measured by re-executing the whole chain, so a control that blocks an
     early hop is credited for the downstream hops that become unreachable (the cascade).
-    Observed and modeled figures are never summed into one headline."""
+    Observed and modeled figures are never summed into one headline.
+
+    Business regression gates both: a control whose legitimate-operation check fails with it
+    on is rejected and never ranked, and the recommended set is re-checked all on together."""
     eco = load_ecosystem(ecosystem_path)
     profile = load_breach_profile(profile_path)
     caps = profile.granted_scopes
@@ -825,11 +883,22 @@ async def chain_what_if(
             cache[key] = await run_chain(eco, caps, breach_id=profile.id, control_ids=controls, app=app)
         return cache[key]
 
-    base = await chain([])
     all_controls = list(eco.controls) or control_plane.active() or list(control_plane.CONTROLS)
-    verified, v_ok, v_skip = await _greedy(chain, base, all_controls, eco, "verified")
-    conditional, c_ok, c_skip = await _greedy(chain, base, all_controls, eco, "conditional")
-    residual_all = await chain(all_controls)
+    async with _sandbox_lock():  # regression checks reset the shared sandbox too
+        reg = await regression.check_all(all_controls, app=app)
+    allowed = [c for c in all_controls if reg[c].recommendable]
+    rejected = [RejectedControl(control=c, reason=reg[c].detail or "positive-path check failed")
+                for c in all_controls if not reg[c].recommendable]
+
+    base = await chain([])
+    verified, v_ok, v_skip = await _greedy(chain, base, allowed, eco, "verified", reg)
+    conditional, c_ok, c_skip = await _greedy(chain, base, allowed, eco, "conditional", reg)
+    picked = list(dict.fromkeys(s.control for s in verified + conditional))
+    together = []
+    if picked:
+        async with _sandbox_lock():
+            together = await regression.check_together(picked, app=app)
+    residual_all = await chain(allowed)
     return ChainWhatIf(
         breach_id=profile.id, baseline=_exposure(base),
         verified_ranking=verified, conditional_ranking=conditional,
@@ -837,8 +906,11 @@ async def chain_what_if(
         ranking_evidence={"verified": "complete" if v_ok else "incomplete",
                           "conditional": "complete" if c_ok else "incomplete"},
         unmeasured_controls=sorted(v_skip | c_skip),
+        rejected=rejected, combined_regression_passed=all(r.recommendable for r in together),
         residual_all=_exposure(residual_all),
         notes=[
+            "Business regression gates every recommendation: a control is ranked only if its "
+            "legitimate-operation check passes with it on; residual_all uses only those controls.",
             "Verified Exposure Ranking (default): at each step the control removing the most "
             "observed-path realized VND (unauthorized_transfer + financial_loss) per effort point.",
             "Conditional Exposure Ranking: the same over hops reached only through a modeled "

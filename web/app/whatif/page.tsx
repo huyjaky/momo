@@ -126,6 +126,11 @@ export default function WhatIfPage() {
                           <td className="px-4 py-3">
                             <div className="font-mono text-[12.5px] text-fg">{c.control}</div>
                             <div className="mt-0.5 max-w-sm text-[12px] text-fg-dim">{c.description}</div>
+                            {c.regression_passed === false ? (
+                              <div className="mt-1 text-[12px] text-sig-red" title={c.regression_detail}>
+                                Not recommended: breaks a legitimate operation
+                              </div>
+                            ) : null}
                           </td>
                           <td className="px-4 py-3 font-mono text-[12px] text-iris-300">{c.fixes_playbook}</td>
                           <td className={`px-4 py-3 tnum font-medium ${r.tone}`}>{r.text}</td>

@@ -91,7 +91,63 @@ async def test_chain_what_if_is_cascade_and_effort_aware():
     assert "A-P7" in cascade.assumptions, "conditional exposure names the assumption it rests on"
     assert rep.residual_all["verified_realized_vnd"] == 0
     assert rep.residual_all["conditional_realized_vnd"] == 0
+    assert rep.baseline["fully_verified_hops"] == 3   # P6, P7, P8 - the rest ride a modeled grant
+    assert rep.verified_ranking[0].recommendation == "recommend"
+    assert cascade.recommendation == "conditional"
+    assert not rep.rejected and rep.combined_regression_passed
+    assert all(s.regression_passed for s in rep.verified_ranking + rep.conditional_ranking)
     assert control_plane.active() == []
+
+
+@pytest.mark.asyncio
+async def test_cascade_explains_each_stage_and_how_it_spreads():
+    rep = await run_chain_from_profile(JUNIOR, ECO)
+    stages = {s.playbook: s for s in rep.cascade}
+    assert len(rep.cascade) == 9 and len(rep.services) == 9
+    p7 = stages["P7"]
+    assert p7.entry == "POST /deeplink/open" and p7.name
+    assert [b.id for b in p7.broken] == ["INV-TENANT-ISOLATION"] and p7.broken[0].description
+    assert {s["service"] for s in p7.spans} == {"miniapp-registry-svc"}
+    assert sorted(p7.unlocks) == ["P1", "P4", "P5", "P9"], "P7's grants open four services"
+    assert stages["P1"].enabled_by == ["P7"] and stages["P6"].unlocks == []
+    assert sum(i.amount_vnd for i in stages["P6"].impact) == 999_999
+
+
+@pytest.mark.asyncio
+async def test_hop_evidence_separates_fully_and_locally_verified():
+    rep = await run_chain_from_profile(JUNIOR, ECO)
+    ev = {h.playbook: h.evidence for h in rep.hops}
+    fully = ("P6", "P7", "P8")   # reachable from the dev's own scopes
+    assert all(ev[p] == "fully_verified" for p in fully)
+    assert all(ev[p] == "locally_verified" for p in ev if p not in fully)
+    assert rep.evidence_counts["fully_verified"] == 3
+
+
+@pytest.mark.asyncio
+async def test_control_failing_business_regression_is_never_ranked(monkeypatch):
+    from minired import regression
+
+    op, check = regression.POSITIVE["server_side_price"]
+
+    async def fails_when_on(c):  # valid at baseline, breaks honest checkout once the control is on
+        if control_plane.enabled("server_side_price"):
+            return False, "honest checkout rejected"
+        return await check(c)
+
+    monkeypatch.setitem(regression.POSITIVE, "server_side_price", (op, fails_when_on))
+    rep = await chain_what_if(JUNIOR, ECO)
+    assert [x.control for x in rep.rejected] == ["server_side_price"]
+    assert "server_side_price" not in {s.control for s in rep.verified_ranking + rep.conditional_ranking}
+    assert rep.residual_all["verified_realized_vnd"] == 999_999, "the unfixed tamper stays as residual"
+
+
+@pytest.mark.asyncio
+async def test_every_positive_check_passes_at_baseline_and_with_its_control():
+    from minired import regression
+
+    res = await regression.check_all(list(regression.POSITIVE))
+    bad = {c: r.detail for c, r in res.items() if not r.recommendable}
+    assert not bad, bad
 
 
 @pytest.mark.asyncio

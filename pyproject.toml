@@ -23,7 +23,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-asyncio"]
+# boto3 + moto: momo_sim's simulated-AWS layer, imported by tests/test_momo_sim_aws.py.
+dev = ["pytest", "pytest-asyncio", "boto3==1.44.12", "moto[s3,dynamodb]==5.2.6"]
 
 [build-system]
 requires = ["setuptools>=68"]

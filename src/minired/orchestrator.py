@@ -13,10 +13,11 @@ from typing import Optional
 
 import httpx
 
+from . import cascade, diagram
 from .analyzer import BlastRadiusAnalyzer
 from .attacks import ATTACKS
 from .config_loader import load_breach_profile, load_invariants
-from .contracts import CampaignConfig, CampaignState
+from .contracts import CampaignConfig, CampaignState, Verdict
 from .financial import extract_impact
 from .oracle import PolicyOracle
 from .planner import DeterministicPlanner
@@ -75,8 +76,18 @@ class CampaignOrchestrator:
         finding = PoCVerifier().verify(path, verdicts, plan, impact=impact, invariants=invariants)
         report = BlastRadiusAnalyzer().analyze(compromised, [finding])
         self._write_artifacts(root, config.name, surface, path, finding, report)
+        status = diagram.VERIFIED if finding.verdict == Verdict.CONFIRMED else diagram.BLOCKED
+        groups = [(f"{plan.playbook} · {finding.verdict.value} · {finding.invariant_violated or ''}",
+                   status, diagram.session_spans(redteam_id))]
+        stage = cascade.step(1, plan.playbook, status, groups[0][2],
+                             sorted({v.invariant_id for v in verdicts if v.violated}), impact.items,
+                             evidence="fully_verified" if status == diagram.VERIFIED else diagram.BLOCKED)
         return CampaignState(
-            campaign=config.name, status="done", steps=len(path.hops), findings=[finding]
+            campaign=config.name, status="done", steps=len(path.hops), findings=[finding],
+            sequence_mermaid=diagram.sequence(groups, actor=f"Attacker ({profile.id})"),
+            topology_mermaid=diagram.topology(groups),
+            cascade=[stage.model_dump(mode="json")],
+            services=[s.model_dump() for s in cascade.services()],
         )
 
     def run(self, config: CampaignConfig, root: Optional[Path] = None, app=None) -> CampaignState:

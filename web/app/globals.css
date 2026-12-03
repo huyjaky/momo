@@ -121,6 +121,15 @@
 }
 .livedot { animation: livepulse 1.8s ease-in-out infinite; }
 
+/* failure cascade: a request travelling along an edge, and the node it is hitting */
+@keyframes flow { to { stroke-dashoffset: -24; } }
+.flow { stroke-dasharray: 6 6; animation: flow 0.6s linear infinite; }
+@keyframes hit {
+  0%, 100% { stroke-opacity: 1; }
+  50% { stroke-opacity: 0.35; }
+}
+.hit { animation: hit 0.9s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
-  .flap, .feedin, .livedot { animation: none !important; }
+  .flap, .feedin, .livedot, .flow, .hit { animation: none !important; }
 }
