@@ -65,7 +65,8 @@ class BaselineFinding(BaseModel):
 
     playbook: str
     invariants_violated: list[str] = Field(default_factory=list)
-    depends_on_modeled: bool = False
+    depends_on_modeled: bool = False          # chain.py's run-order flag, kept for reference
+    evidence_class: str = ""                  # route-based class (observed / conditional), as reported
 
 
 class ScenarioContext(BaseModel):
@@ -749,6 +750,9 @@ async def _run_benchmark(config: dict, names: list[str], budgets: list[int]) -> 
         ctx = build_context(_ROOT / prof, eco_path, inv_path)
         with count_executions() as shared_runs:
             base = exposure(await assess_baseline(ctx), ctx.start_capabilities)
+        for f in ctx.baseline_findings:       # report findings with the same classes as the hops
+            f.evidence_class = next((cls for cls in EVIDENCE_CLASSES
+                                     if f.playbook in base["verified_hops"][cls]), NOT_MEASURED)
         everything = exposure(await evaluate(ctx, ctx.controls), ctx.start_capabilities)
         arms = []
         for name in names:

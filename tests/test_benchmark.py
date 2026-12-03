@@ -583,4 +583,7 @@ async def test_r3_f4_empty_control_map_is_rejected_and_declared_set_is_used(tmp_
         doc = await bm.run_benchmark({**CONFIG, "budgets": [1], "strategies": ["severity"]})
         assert control_plane.active() == ["deeplink_tenant_check"]   # restored afterwards
     assert doc["shared_conditions"]["control_set"] == declared
+    findings = doc["scenarios"][0]["shared_assessment"]["findings"]
+    base_hops = doc["scenarios"][0]["baseline_no_controls"]["verified_hops"]
+    assert findings and all(f["playbook"] in base_hops[f["evidence_class"]] for f in findings)
     assert sorted(doc["scenarios"][0]["strategies"][0]["ranking"]) == sorted(declared)
