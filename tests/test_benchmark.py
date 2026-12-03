@@ -417,3 +417,12 @@ def test_r2_f4_readme_states_cap_and_ranking_scope():
     assert "**cap**" in section and "spend less" in section
     assert "all registered primitives, whatever the scenario" in section
     assert "same effort budget" not in section
+
+
+@pytest.mark.asyncio
+async def test_r2_f5_sibling_unknown_ecosystem_control_is_rejected(tmp_path):
+    eco = tmp_path / "eco.yaml"
+    eco.write_text("name: t\nprimitives: []\ncontrols:\n  not_a_control: {effort: S}\n",
+                   encoding="utf-8")
+    with pytest.raises(ValueError, match="unknown to the control plane"):
+        await bm.run_benchmark({**CONFIG, "ecosystem": str(eco), "strategies": ["severity"]})

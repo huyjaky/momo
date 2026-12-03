@@ -609,6 +609,10 @@ def validate_config(config: dict, names: list[str]) -> list[int]:
     for key in ("ecosystem", "invariants"):
         if not (_ROOT / config[key]).is_file():
             raise ValueError(f"config '{key}' file not found: {config[key]}")
+    unknown_controls = sorted(set(load_ecosystem(_ROOT / config["ecosystem"]).controls)
+                              - set(control_plane.CONTROLS))
+    if unknown_controls:
+        raise ValueError(f"ecosystem controls unknown to the control plane: {unknown_controls}")
     scenarios = config["scenarios"]
     if not isinstance(scenarios, list) or not scenarios:
         raise ValueError("config 'scenarios' must be a non-empty list")
