@@ -25,6 +25,7 @@ import { Button } from "@/components/ui";
 import { AsyncState } from "@/components/AsyncState";
 import { ImpactTotals, AffectedEntities } from "@/components/Impact";
 import { TracePanel } from "@/components/TracePanel";
+import { FailureCascade } from "@/components/FailureCascade";
 
 const HOP: Record<HopStatus, { node: string; code: string; label: string; chip: string }> = {
   verified: {
@@ -502,6 +503,14 @@ export default function ChainPage() {
                 </section>
               </div>
             </div>
+
+            {report.cascade?.length ? (
+              <FailureCascade
+                key={`cascade-${report.breach_id}-${report.planner}`}
+                steps={report.cascade}
+                services={report.services ?? []}
+              />
+            ) : null}
 
             <TracePanel
               key={`${report.breach_id}-${report.planner}`}

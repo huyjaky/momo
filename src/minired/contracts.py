@@ -213,3 +213,5 @@ class CampaignState(BaseModel):
     started_at: datetime = Field(default_factory=_utcnow)
     sequence_mermaid: str = ""     # attacker -> gateway -> microservices, from gateway spans
     topology_mermaid: str = ""
+    cascade: list[dict] = Field(default_factory=list)    # minired.cascade.CascadeStep dumps
+    services: list[dict] = Field(default_factory=list)   # minired.cascade.ServiceNode dumps

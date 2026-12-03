@@ -46,7 +46,7 @@ verified control ranking. The rationale and competitive research are in
   Results are scored against a held-out truth file next to two deterministic baselines
   (the static model and a lexical reader). Without an LLM key, the LLM row reports
   "unavailable" and nothing is faked.
-- `conda run -n minired python -m pytest tests/ -q` → **216 passed** (6 CLI tests symlink a temp `config/`, which on Windows
+- `conda run -n minired python -m pytest tests/ -q` → **217 passed** (6 CLI tests symlink a temp `config/`, which on Windows
   needs Developer Mode). A fresh env from
   `pip install -e .[dev]` collects all of them (boto3 + moto are pinned in `[dev]` and
   `environment.yml`).
@@ -147,6 +147,14 @@ configured it falls back to the deterministic planner, so the loop never breaks.
 provider with `MINIRED_LLM_*` (see `.env.example`).
 
 ### Microservice topology + request-trace diagrams
+**Failure cascade** (`minired/cascade.py`, `web/components/FailureCascade.tsx`; on `/chain`
+and `/campaigns`): an animated playback of what each injected fault does. For every stage
+it shows where the fault entered, the requests the gateway forwarded, the business rule
+that broke, the damage, and what it handed over to open the next service. Services turn
+red one by one while a damage meter climbs, keeping each impact kind separate. Everything
+comes from the run itself. "Compromised" means an invariant broke through that service;
+the processes keep running, so the collapse is one of integrity, not uptime.
+
 The sandbox runs as **nine domain microservices behind an API gateway**
 (`src/sandbox_target/app/services.py`): `wallet-svc`, `checkout-svc`, `settlement-svc`,
 `kyc-svc`, `promo-svc`, `miniapp-registry-svc`, `assistant-svc`, `memory-svc` and
@@ -261,7 +269,7 @@ cp .env.example .env     # MINIRED_ANTHROPIC_API_KEY — optional for the determ
 ```bash
 # 1. All self-checks (per-playbook e2e + momo_sim + dashboard + contracts)
 conda run -n minired python -m pytest tests/ -q
-#   => 216 passed
+#   => 217 passed
 
 # 2. Run one playbook campaign end-to-end; prints a CONFIRMED finding + a PoC cURL
 conda run -n minired python -m minired.cli run config/campaigns/refund_race.yaml

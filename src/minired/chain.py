@@ -35,6 +35,7 @@ from sandbox_target.app import controls as control_plane
 from sandbox_target.app.main import app as sandbox_app
 from sandbox_target.app.state import STATE, reset_state
 
+from . import cascade as cascade_mod
 from . import diagram, regression
 from .attacks import ATTACKS
 from .chain_planner import get_chain_planner
@@ -187,6 +188,8 @@ class ChainReport(BaseModel):
     topology_mermaid: str = ""                   # service map coloured by hop outcome
 
     evidence_counts: dict[str, int] = Field(default_factory=dict)   # hops per evidence class
+    cascade: list[cascade_mod.CascadeStep] = Field(default_factory=list)   # stage-by-stage failure playback
+    services: list[cascade_mod.ServiceNode] = Field(default_factory=list)
 
     @property
     def verified(self) -> list[str]:
@@ -655,6 +658,12 @@ async def run_chain(
         notes=notes,
         evidence_counts={k: sum(1 for h in hops if h.evidence == k)
                          for k in (FULLY, LOCALLY, BLOCKED, UNVERIFIED, UNREACHABLE)},
+        cascade=cascade_mod.link([
+            cascade_mod.step(h.order, h.playbook, h.status, h.trace, h.invariants_violated, h.impact.items,
+                             evidence=h.evidence, boundary=h.boundary, enabled_by=h.enabled_by,
+                             granted=h.granted)
+            for h in ran]),
+        services=cascade_mod.services(),
     )
     report.exposure = _exposure(report)
     return report
