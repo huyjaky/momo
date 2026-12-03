@@ -153,11 +153,19 @@ def chain_whatif(
             return f"unverified ({got}; no evidence for {', '.join(missing)})"
         return fmt_vnd(e[key])
 
+    def run_assumptions(e: dict, indent: str) -> None:
+        # AC-EV-02: each displayed run lists ITS assumptions and the paths they affect there.
+        amap = e.get("assumptions") or {}
+        if amap:
+            typer.echo(f"{indent}assumptions in this run: " + "; ".join(
+                f"{aid} -> {', '.join(a['affects']) or '-'}" for aid, a in amap.items()))
+
     b = rep.baseline
     typer.echo(f"Breach: {rep.breach_id}")
     typer.echo(f"Baseline: {b['verified_hops']} verified hops | verified (observed-path) realized "
                f"{fig(b, 'verified_realized_vnd')} | conditional (modeled-path) realized "
                f"{fig(b, 'conditional_realized_vnd')}  [never summed]")
+    run_assumptions(b, "  ")
     for kind, title, steps in (
             ("verified", "Verified Exposure Ranking (default, observed paths only)", rep.verified_ranking),
             ("conditional", "Conditional Exposure Ranking (modeled paths; holds only if the assumptions hold)",
@@ -175,21 +183,26 @@ def chain_whatif(
                       if s.evidence != "complete" else f"removes {fmt_vnd(s.removed_vnd)}")
             typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
                        f"{amount}  blocks: {', '.join(s.hops_blocked) or '-'}{extra}")
+            run_assumptions(s.residual, "       ")
             for m in s.reclassified:
                 typer.echo(f"       reclassified {m['hop']}: {m['from']} -> {m['to']} "
                            f"({fmt_vnd(m['vnd'])}, not credited)")
     if rep.unmeasured_controls:
         typer.echo(f"Not measurable (re-run lacked evidence): {', '.join(rep.unmeasured_controls)}")
-    listed = dict(rep.assumptions)
-    for s in rep.verified_ranking + rep.conditional_ranking:
-        for aid, a in s.residual.get("assumptions", {}).items():
-            listed.setdefault(aid, {**a, "rationale": f"{a['rationale']} [appears after controls]"})
-    for aid, a in listed.items():
-        typer.echo(f"  {aid}: {a['rationale']} (affects {', '.join(a['affects'])})")
     r = rep.residual_all
     typer.echo(f"Residual with all controls: verified {fig(r, 'verified_realized_vnd')}, "
                f"conditional {fig(r, 'conditional_realized_vnd')}, {r['verified_hops']} verified hops "
                f"({SCOPE_CAVEAT})")
+    run_assumptions(r, "  ")
+    # Legend: what each assumption means (affected paths are per run, listed above).
+    legend: dict[str, str] = {}
+    for e in [b, r] + [s.residual for s in rep.verified_ranking + rep.conditional_ranking]:
+        for aid, a in (e.get("assumptions") or {}).items():
+            legend.setdefault(aid, a["rationale"])
+    if legend:
+        typer.echo("Assumptions:")
+        for aid, why in sorted(legend.items()):
+            typer.echo(f"  {aid}: {why}")
 
     out = Path(root) / "artifacts" / "chain"
     out.mkdir(parents=True, exist_ok=True)

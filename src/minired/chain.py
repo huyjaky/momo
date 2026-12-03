@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import time
 import uuid
+import weakref
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -54,9 +56,26 @@ UNVERIFIED = "unverified"    # insufficient evidence: no oracle verdict (error, 
 # A blocked / unreachable hop or a zero residual is never an absolute claim (AC-EV-03).
 SCOPE_CAVEAT = "within the tested model, scope and budget"
 
-# Execution budget of one hop, in seconds, enforced around the in-process work (the HTTPX
-# timeout is not: ASGITransport ignores it). An exhausted budget is insufficient evidence.
+# Execution budget of one hop, in seconds (the HTTPX timeout is not enforced: ASGITransport
+# ignores it). Cancellation is cooperative: asyncio.wait_for stops async work at its next
+# await, but cannot interrupt synchronous work (a blocking primitive, oracle check or impact
+# extractor). Such work runs to completion, and a hop whose total elapsed time exceeds the
+# budget is then rejected as insufficient evidence (UNVERIFIED), never kept as a verdict.
 HOP_BUDGET_S = 10.0
+
+# Runs share process-global sandbox state (STATE) and the control plane: reset, controls,
+# execution and rollback of one chain run must not interleave with another. One lock per
+# event loop serializes them (asyncio locks are bound to a loop; the CLI and tests use many).
+_SANDBOX_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = \
+    weakref.WeakKeyDictionary()
+
+
+def _sandbox_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _SANDBOX_LOCKS.get(loop)
+    if lock is None:
+        lock = _SANDBOX_LOCKS[loop] = asyncio.Lock()
+    return lock
 
 
 def assumption_id(primitive_id: str) -> str:
@@ -131,18 +150,33 @@ def _targets() -> dict[str, list[str]]:
 
 
 async def _run_primitive(pb: str, proxy: _ResetlessProxy, invs: list[str]):
-    """Run one primitive and adjudicate it. Returns (violated, gaps, impact): ``gaps`` are the
-    targeted invariants with no completed negative verdict (no check registered, or a check
-    crashed), so "not violated" is never inferred from a missing or failed check."""
+    """Run one primitive and adjudicate it. Returns (violated, gaps, impact).
+
+    ``gaps`` lists every targeted invariant whose checks did not all complete (none registered,
+    or any check crashed, even beside a positive check on the same invariant), and
+    ``<invariant>:impact`` for a crashed impact extractor. Money is extracted only for the
+    invariants the oracle confirmed violated, so an unresolved target never adds money."""
     _, before, after = await ATTACKS[pb](proxy)
     verdicts = PolicyOracle().evaluate([Invariant(id=i, description=i, rule="") for i in invs],
                                        before, after)
     violated = sorted({v.invariant_id for v in verdicts if v.violated})
     ran = {v.invariant_id for v in verdicts}
     errored = {v.invariant_id for v in verdicts if v.errored}
-    gaps = sorted({i for i in invs if i not in violated and (i not in ran or i in errored)})
-    impact = extract_impact(invs, before, after)
-    return violated, gaps, impact
+    gaps = sorted({i for i in invs if i not in ran or i in errored})
+    failed: set[str] = set()
+    impact = extract_impact(violated, before, after, errors=failed)
+    return violated, gaps + sorted(f"{i}:impact" for i in failed), impact
+
+
+def _gap_reason(gaps: list[str]) -> str:
+    checks = [g for g in gaps if not g.endswith(":impact")]
+    extractors = [g.removesuffix(":impact") for g in gaps if g.endswith(":impact")]
+    parts = []
+    if checks:
+        parts.append(f"no oracle verdict for {', '.join(checks)} (check missing or crashed)")
+    if extractors:
+        parts.append(f"impact extractor crashed for {', '.join(extractors)}")
+    return "; ".join(parts)
 
 
 def _restore(snapshot: dict) -> None:
@@ -177,82 +211,90 @@ async def run_chain(
     obs_items, mod_items = [], []
     step = 0
 
-    with control_plane.applied(list(control_ids) if control_ids is not None else control_plane.active()):
-        reset_state()
-        while True:
-            frontier = [p for p in remaining.values() if set(p.requires) <= caps and p.id in ATTACKS]
-            if not frontier:
-                break
-            # AI generates: the planner picks ONE hop from the reachable frontier (and why).
-            choice = chooser.choose(frontier, caps, targets,
-                                    [h.playbook for h in hops if h.status == VERIFIED])
-            edge = remaining.pop(choice.playbook)
-            step += 1
-            needed = [c for c in edge.requires if c not in start]
-            enablers = [h.playbook for h in hops
-                        if h.status == VERIFIED and set(h.granted) & set(needed)]
-            hop_assumptions = set().union(*(cap_assumptions.get(c, set()) for c in edge.requires))
-            depends_modeled = bool(hop_assumptions)
-            # code decides: the deterministic oracle verifies the hop. No verdict (no invariant
-            # to check, or the run failed / ran out of budget) is insufficient evidence.
-            invs = targets.get(edge.id, [])
-            status, reason, violated, gaps, impact = UNVERIFIED, "", [], [], FinancialImpact()
-            snapshot = copy.deepcopy(STATE)
-            if not invs:
-                reason = "no oracle invariant targeted by this primitive"
-            else:
-                try:
-                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                                 base_url="http://sandbox", timeout=HOP_BUDGET_S) as client:
-                        proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
-                        violated, gaps, impact = await asyncio.wait_for(
-                            _run_primitive(edge.id, proxy, invs), HOP_BUDGET_S)
-                    if violated:
-                        status = VERIFIED
-                        if gaps:
-                            reason = f"no oracle verdict for {', '.join(gaps)} (check missing or crashed)"
-                    elif gaps:
-                        reason = f"no oracle verdict for {', '.join(gaps)} (check missing or crashed)"
-                    else:
-                        status = BLOCKED
-                except TimeoutError:
-                    reason = f"hop budget of {HOP_BUDGET_S:g}s exhausted"
-                except Exception as exc:  # noqa: BLE001 - any failure means no verdict, not "blocked"
-                    reason = f"primitive run failed: {type(exc).__name__}: {exc}"
-            if status == UNVERIFIED:
-                # An unadjudicated hop must not leave writes for later hops to "verify" on.
-                _restore(snapshot)
-                violated, impact = [], FinancialImpact()
-            confirmed = status == VERIFIED
-            granted = list(edge.grants) if confirmed else []
-            hops.append(HopResult(
-                playbook=edge.id, boundary=edge.boundary, status=status,
-                invariants_violated=violated, requires=list(edge.requires),
-                enabled_by=sorted(enablers), granted=granted,
-                grant_basis=edge.grant_basis, depends_on_modeled=depends_modeled,
-                assumptions=sorted(hop_assumptions), reason=reason,
-                evidence_gaps=gaps if confirmed else [], impact=impact,
-                proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
-                order=step,
-            ))
-            if confirmed:  # only oracle-verified money enters an exposure figure
-                bucket = mod_items if depends_modeled else obs_items
-                bucket += prefixed(impact, edge.id)
-            for aid in hop_assumptions:
-                assumption_meta[aid]["affects"].append(edge.id)
-            if confirmed:
-                provenance = set(hop_assumptions)
-                if edge.grant_basis == "modeled" and edge.grants:
-                    aid = assumption_id(edge.id)
-                    provenance.add(aid)
-                    assumption_meta.setdefault(aid, {"edge": edge.id, "rationale": edge.rationale,
-                                                     "grants": list(edge.grants), "affects": []})
-                for cap in edge.grants:
-                    # An observed basis wins: a capability already held without assumptions,
-                    # or newly granted without any, stays/becomes observed.
-                    if cap not in caps or (cap_assumptions.get(cap) and not provenance):
-                        cap_assumptions[cap] = set(provenance)
-                caps |= set(edge.grants)
+    async with _sandbox_lock():  # reset, controls, execution and rollback: one run at a time
+        with control_plane.applied(list(control_ids) if control_ids is not None else control_plane.active()):
+            reset_state()
+            while True:
+                frontier = [p for p in remaining.values() if set(p.requires) <= caps and p.id in ATTACKS]
+                if not frontier:
+                    break
+                # AI generates: the planner picks ONE hop from the reachable frontier (and why).
+                choice = chooser.choose(frontier, caps, targets,
+                                        [h.playbook for h in hops if h.status == VERIFIED])
+                edge = remaining.pop(choice.playbook)
+                step += 1
+                needed = [c for c in edge.requires if c not in start]
+                enablers = [h.playbook for h in hops
+                            if h.status == VERIFIED and set(h.granted) & set(needed)]
+                hop_assumptions = set().union(*(cap_assumptions.get(c, set()) for c in edge.requires))
+                depends_modeled = bool(hop_assumptions)
+                # code decides: the deterministic oracle verifies the hop. No verdict (no invariant
+                # to check, or the run failed / ran out of budget) is insufficient evidence.
+                invs = targets.get(edge.id, [])
+                status, reason, violated, gaps, impact = UNVERIFIED, "", [], [], FinancialImpact()
+                snapshot = copy.deepcopy(STATE)
+                budget = HOP_BUDGET_S
+                if not invs:
+                    reason = "no oracle invariant targeted by this primitive"
+                else:
+                    try:
+                        started = time.monotonic()
+                        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                                     base_url="http://sandbox", timeout=budget) as client:
+                            proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
+                            violated, gaps, impact = await asyncio.wait_for(
+                                _run_primitive(edge.id, proxy, invs), budget)
+                        elapsed = time.monotonic() - started
+                        if elapsed > budget:
+                            # Synchronous work cannot be cancelled; its late result is not kept.
+                            reason = (f"hop budget of {budget:g}s exhausted ({elapsed:.3f}s, partly "
+                                      "synchronous work); result discarded")
+                            gaps = []
+                        elif violated:
+                            status = VERIFIED
+                            reason = _gap_reason(gaps)
+                        elif gaps:
+                            reason = _gap_reason(gaps)
+                        else:
+                            status = BLOCKED
+                    except TimeoutError:
+                        reason = f"hop budget of {budget:g}s exhausted"
+                    except Exception as exc:  # noqa: BLE001 - any failure means no verdict, not "blocked"
+                        reason = f"primitive run failed: {type(exc).__name__}: {exc}"
+                if status == UNVERIFIED:
+                    # An unadjudicated hop must not leave writes for later hops to "verify" on.
+                    _restore(snapshot)
+                    violated, impact = [], FinancialImpact()
+                confirmed = status == VERIFIED
+                granted = list(edge.grants) if confirmed else []
+                hops.append(HopResult(
+                    playbook=edge.id, boundary=edge.boundary, status=status,
+                    invariants_violated=violated, requires=list(edge.requires),
+                    enabled_by=sorted(enablers), granted=granted,
+                    grant_basis=edge.grant_basis, depends_on_modeled=depends_modeled,
+                    assumptions=sorted(hop_assumptions), reason=reason,
+                    evidence_gaps=gaps if confirmed else [], impact=impact,
+                    proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
+                    order=step,
+                ))
+                if confirmed:  # only oracle-verified money enters an exposure figure
+                    bucket = mod_items if depends_modeled else obs_items
+                    bucket += prefixed(impact, edge.id)
+                for aid in hop_assumptions:
+                    assumption_meta[aid]["affects"].append(edge.id)
+                if confirmed:
+                    provenance = set(hop_assumptions)
+                    if edge.grant_basis == "modeled" and edge.grants:
+                        aid = assumption_id(edge.id)
+                        provenance.add(aid)
+                        assumption_meta.setdefault(aid, {"edge": edge.id, "rationale": edge.rationale,
+                                                         "grants": list(edge.grants), "affects": []})
+                    for cap in edge.grants:
+                        # An observed basis wins: a capability already held without assumptions,
+                        # or newly granted without any, stays/becomes observed.
+                        if cap not in caps or (cap_assumptions.get(cap) and not provenance):
+                            cap_assumptions[cap] = set(provenance)
+                    caps |= set(edge.grants)
 
     # Insufficient evidence propagates: a hop with no executable primitive, or one that needs a
     # capability only an unverified hop would grant, is UNVERIFIED rather than unreachable.
@@ -423,6 +465,20 @@ class ChainWhatIf(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+def _degraded(prev: "ChainReport", rep: "ChainReport") -> list[str]:
+    """Hops whose evidence got worse from ``prev`` to ``rep``: newly UNVERIFIED, or with gaps
+    they did not have. Their disappearance is lost evidence, not mitigation."""
+    p = {h.playbook: h for h in prev.hops}
+    out = []
+    for h in rep.hops:
+        ph = p.get(h.playbook)
+        if h.status == UNVERIFIED and (ph is None or ph.status != UNVERIFIED):
+            out.append(h.playbook)
+        elif set(h.evidence_gaps) - set(ph.evidence_gaps if ph else []):
+            out.append(h.playbook)
+    return sorted(out)
+
+
 async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecosystem,
                   cls: str) -> tuple[list[ControlStep], bool, set[str]]:
     """Greedy marginal-reduction-per-effort ordering for one exposure class ("verified" or
@@ -438,12 +494,14 @@ async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecos
         best = None
         for c in (c for c in all_controls if c not in chosen):
             rep = await chain(chosen + [c])
-            if set(rep.missing_evidence) - set(prev.missing_evidence):
+            if _degraded(prev, rep):
                 unmeasured.add(c)  # exposure that vanished for lack of evidence is not credited
                 complete = False
                 continue
             removed, credited, reclassified = _attribute(prev, rep, cls)
-            key = (removed / max(1, eco.effort(c)), removed, len(prev.verified) - len(rep.verified))
+            # Ties are broken within this ranking's own class only (hops credited); remaining
+            # ties keep the ecosystem's control order (the first candidate wins).
+            key = (removed / max(1, eco.effort(c)), removed, len(credited))
             if removed > 0 and (best is None or key > best[0]):
                 best = (key, c, rep, removed, credited, reclassified)
         if best is None:
@@ -457,7 +515,9 @@ async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecos
         complete = complete and step_ok
         steps.append(ControlStep(control=c, effort=eco.effort(c), removed_vnd=removed,
                                  evidence="complete" if step_ok else "incomplete",
-                                 hops_blocked=sorted(set(prev.verified) - set(rep.verified)),
+                                 hops_blocked=sorted(pid for pid in prev.verified
+                                                     if pid not in rep.verified
+                                                     and pid not in rep.missing_evidence),
                                  assumptions=used, reclassified=reclassified,
                                  residual=_exposure(rep)))
         chosen.append(c)
@@ -514,8 +574,10 @@ async def chain_what_if(
             "Each step is re-measured by re-executing the whole chain from a reset state (so "
             "cascades count); this is a greedy order within the tested model, not a global optimum.",
             f"A residual of 0 or a blocked hop holds {SCOPE_CAVEAT} only. With missing evidence "
-            "the realized totals are null (unverified), the measured subtotals and step deltas "
-            "are lower-bound measurements, and an incomplete ranking is marked incomplete.",
+            "the realized totals are null (unverified) and the measured subtotals are lower "
+            "bounds; a step delta between incomplete runs is a measured difference with no known "
+            "bound in either direction, and an incomplete ranking is marked incomplete. A control "
+            "whose re-run loses evidence on any hop is listed as unmeasured, never credited.",
             "A hop that stays verified but changes class under a control (an alternate route "
             "moved it between observed and modeled) is listed as reclassified, never credited.",
             "Effort points (S=1, M=2, L=3) come from the ecosystem model and never change a verdict.",

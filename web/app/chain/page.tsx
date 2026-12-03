@@ -8,9 +8,9 @@ import {
   runChainWhatIf,
   fmtVnd,
   fmtExposure,
-  missingEvidence,
+  chainEvidenceView,
+  fmtRunAssumptions,
   SCOPE_CAVEAT,
-  type Assumption,
   type ChainPlanner,
   type ChainProfile,
   type ChainReport,
@@ -215,7 +215,14 @@ function CascadeTable({
             return (
               <tr key={s.control} className="border-b border-line/60 align-top">
                 <td className="px-3 py-3 tnum text-fg-dim">{i + 1}</td>
-                <td className="px-3 py-3 font-mono text-[12.5px] text-fg">{s.control}</td>
+                <td className="px-3 py-3 font-mono text-[12.5px] text-fg">
+                  {s.control}
+                  {fmtRunAssumptions(s.residual).map((line) => (
+                    <div key={line} className="font-sans text-[11px] text-fg-dim">
+                      this run: {line}
+                    </div>
+                  ))}
+                </td>
                 <td className="px-3 py-3 text-right tnum text-fg-muted">
                   {s.effort} <span className="text-fg-dim">(Σ{cum})</span>
                 </td>
@@ -310,12 +317,17 @@ export default function ChainPage() {
 
   const verified = report?.hops.filter((h) => h.status === "verified") ?? [];
   const pivot = report ? pivotOf(report) : null;
-  const missing = report ? missingEvidence(report.exposure) : [];
-  // Baseline assumptions, plus any that only appear after a control (with their paths).
-  const allAssumptions: Record<string, Assumption & { after?: boolean }> = { ...(whatif?.assumptions ?? {}) };
-  for (const s of [...(whatif?.verified_ranking ?? []), ...(whatif?.conditional_ranking ?? [])]) {
-    for (const [id, a] of Object.entries(s.residual.assumptions)) {
-      if (!(id in allAssumptions)) allAssumptions[id] = { ...a, after: true };
+  const view = report ? chainEvidenceView(report) : null;
+  const missing = view?.missing ?? [];
+  // Legend: what each assumption means. Affected paths differ per run and are shown with each run.
+  const legend: Record<string, string> = {};
+  if (whatif) {
+    for (const e of [
+      whatif.baseline,
+      whatif.residual_all,
+      ...[...whatif.verified_ranking, ...whatif.conditional_ranking].map((s) => s.residual),
+    ]) {
+      for (const [id, a] of Object.entries(e.assumptions)) legend[id] ??= a.rationale;
     }
   }
 
@@ -397,13 +409,13 @@ export default function ChainPage() {
                 tone="text-fg"
               />
               <SummaryCell
-                value={fmtExposure(report.exposure.verified_realized_vnd, report.exposure.verified_measured_vnd)}
+                value={view?.verifiedCell ?? ""}
                 label="verified money reachable"
                 sub={missing.length ? `observed paths only · no evidence for ${missing.join(", ")}` : "observed paths only"}
                 tone="text-sig-amber"
               />
               <SummaryCell
-                value={fmtExposure(report.exposure.conditional_realized_vnd, report.exposure.conditional_measured_vnd)}
+                value={view?.conditionalCell ?? ""}
                 label="conditional money reachable"
                 sub={`modeled paths · ${Object.keys(report.assumptions ?? {}).length} assumption(s) · not added to verified`}
                 tone="text-fg-muted"
@@ -440,13 +452,27 @@ export default function ChainPage() {
                     Observed-path impact
                     <span className="ml-2 text-[11px] font-normal text-fg-dim">money actually moved</span>
                   </h2>
-                  <ImpactTotals totals={report.observed_impact.totals_vnd} compact />
+                  {view?.observed.note ? (
+                    <p className="mb-2 text-[11.5px] text-sig-amber">{view.observed.note}</p>
+                  ) : null}
+                  <ImpactTotals
+                    totals={report.observed_impact.totals_vnd}
+                    compact
+                    emptyText={view?.observed.emptyText ?? undefined}
+                  />
                   <div className="mt-5 flex items-center gap-2">
                     <h2 className="text-sm font-semibold text-fg-muted">Modeled-path impact</h2>
                     <span className="text-[11px] text-fg-dim">assumed propagation</span>
                   </div>
                   <div className="mt-3">
-                    <ImpactTotals totals={report.modeled_impact.totals_vnd} compact />
+                    {view?.modeled.note ? (
+                      <p className="mb-2 text-[11.5px] text-sig-amber">{view.modeled.note}</p>
+                    ) : null}
+                    <ImpactTotals
+                      totals={report.modeled_impact.totals_vnd}
+                      compact
+                      emptyText={view?.modeled.emptyText ?? undefined}
+                    />
                   </div>
                 </section>
 
@@ -483,6 +509,11 @@ export default function ChainPage() {
                         {fmtExposure(whatif.baseline.conditional_realized_vnd, whatif.baseline.conditional_measured_vnd)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">baseline conditional exposure (modeled paths)</div>
+                      {fmtRunAssumptions(whatif.baseline).map((line) => (
+                        <div key={line} className="text-[11px] text-fg-dim">
+                          baseline: {line}
+                        </div>
+                      ))}
                     </div>
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-sig-green">
@@ -492,6 +523,11 @@ export default function ChainPage() {
                       <div className="mt-1 text-[12px] text-fg-dim">
                         residual verified / conditional, all controls · {SCOPE_CAVEAT}
                       </div>
+                      {fmtRunAssumptions(whatif.residual_all).map((line) => (
+                        <div key={line} className="text-[11px] text-fg-dim">
+                          all controls: {line}
+                        </div>
+                      ))}
                     </div>
                   </div>
                   <h3 className="px-4 pt-3 text-[12px] font-semibold uppercase tracking-wide text-fg-dim">
@@ -521,12 +557,11 @@ export default function ChainPage() {
                       Not measurable (re-run lacked evidence): {whatif.unmeasured_controls.join(", ")}
                     </p>
                   ) : null}
-                  {Object.keys(allAssumptions).length > 0 ? (
+                  {Object.keys(legend).length > 0 ? (
                     <ul className="px-4 pt-2 text-[12px] leading-relaxed text-fg-dim">
-                      {Object.entries(allAssumptions).map(([id, a]) => (
+                      {Object.entries(legend).map(([id, why]) => (
                         <li key={id}>
-                          <span className="font-mono text-fg-muted">{id}</span> {a.rationale} (affects{" "}
-                          {a.affects.join(", ")}){a.after ? " · appears only after controls" : ""}
+                          <span className="font-mono text-fg-muted">{id}</span> {why}
                         </li>
                       ))}
                     </ul>

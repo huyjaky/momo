@@ -74,6 +74,46 @@ export function missingEvidence(e: Exposure): string[] {
   return Array.from(new Set([...e.unverified_hops, ...e.evidence_gap_hops])).sort();
 }
 
+/** One run's assumptions with the paths they affect IN THAT RUN, e.g. "A-P7 → P1, P5". */
+export function fmtRunAssumptions(e: Exposure): string[] {
+  return Object.entries(e.assumptions ?? {}).map(([id, a]) => `${id} → ${a.affects.join(", ") || "—"}`);
+}
+
+/** How an impact panel renders: `note` labels retained figures, `emptyText` replaces the
+ *  "no impact observed" empty state when evidence is missing. Both null = complete evidence. */
+export interface ImpactPanelView {
+  note: string | null;
+  emptyText: string | null;
+}
+
+/** Evidence-aware strings for the chain summary cells and the two impact panels. */
+export function chainEvidenceView(
+  report: Pick<ChainReport, "exposure" | "observed_impact" | "modeled_impact">,
+): {
+  missing: string[];
+  verifiedCell: string;
+  conditionalCell: string;
+  observed: ImpactPanelView;
+  modeled: ImpactPanelView;
+} {
+  const e = report.exposure;
+  const missing = missingEvidence(e);
+  const panel = (totals: Record<string, number>): ImpactPanelView => {
+    if (e.evidence === "complete") return { note: null, emptyText: null };
+    const gap = `no evidence for ${missing.join(", ")}`;
+    return Object.values(totals).some((v) => v > 0)
+      ? { note: `measured subtotal · lower bound · ${gap}`, emptyText: null }
+      : { note: null, emptyText: `No money measured · unverified (${gap})` };
+  };
+  return {
+    missing,
+    verifiedCell: fmtExposure(e.verified_realized_vnd, e.verified_measured_vnd),
+    conditionalCell: fmtExposure(e.conditional_realized_vnd, e.conditional_measured_vnd),
+    observed: panel(report.observed_impact.totals_vnd),
+    modeled: panel(report.modeled_impact.totals_vnd),
+  };
+}
+
 /** Blocked / unreachable / a zero residual are claims bounded by this, never absolute. */
 export const SCOPE_CAVEAT = "within the tested model, scope and budget";
 

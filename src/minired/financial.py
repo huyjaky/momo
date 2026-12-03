@@ -23,8 +23,10 @@ from .contracts import FinancialImpact, ImpactItem, ImpactKind
 log = logging.getLogger(__name__)
 
 
-def items_in(invariant_ids: Iterable[str], state: dict) -> dict[tuple[str, str], ImpactItem]:
-    """All impact items the registered extractors see in one snapshot, keyed by (kind, asset)."""
+def items_in(invariant_ids: Iterable[str], state: dict,
+             errors: set[str] | None = None) -> dict[tuple[str, str], ImpactItem]:
+    """All impact items the registered extractors see in one snapshot, keyed by (kind, asset).
+    A crashed extractor is skipped; its invariant id is added to ``errors`` when given."""
     out: dict[tuple[str, str], ImpactItem] = {}
     for inv in dict.fromkeys(invariant_ids):  # de-dup ids, keep order
         for fn in IMPACTS.get(inv, []):
@@ -32,6 +34,8 @@ def items_in(invariant_ids: Iterable[str], state: dict) -> dict[tuple[str, str],
                 found = fn(inv, state or {})
             except Exception as exc:  # a broken extractor must not hide the others
                 log.warning("impact extractor for %s crashed: %r", inv, exc)
+                if errors is not None:
+                    errors.add(inv)
                 continue
             for item in found:
                 key = (item.kind.value, item.asset_key)
@@ -41,12 +45,14 @@ def items_in(invariant_ids: Iterable[str], state: dict) -> dict[tuple[str, str],
     return out
 
 
-def extract_impact(invariant_ids: Iterable[str], before: dict, after: dict) -> FinancialImpact:
-    """The impact this run caused: items in ``after`` minus what ``before`` already held."""
+def extract_impact(invariant_ids: Iterable[str], before: dict, after: dict,
+                   errors: set[str] | None = None) -> FinancialImpact:
+    """The impact this run caused: items in ``after`` minus what ``before`` already held.
+    Invariants whose extractor crashed are added to ``errors`` when given."""
     ids = list(invariant_ids)
-    prior = items_in(ids, before)
+    prior = items_in(ids, before, errors)
     added: list[ImpactItem] = []
-    for key, item in items_in(ids, after).items():
+    for key, item in items_in(ids, after, errors).items():
         old = prior.get(key)
         if old is None:
             added.append(item)

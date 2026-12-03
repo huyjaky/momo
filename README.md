@@ -51,8 +51,14 @@ verified control ranking. The rationale and competitive research are in
   back. Then the realized totals are `null` and shown as `unverified`, never as zero; the
   `*_measured_vnd` subtotals and step deltas are labelled as measurements, and a ranking is
   marked `incomplete`. A hop that changes between observed and modeled under a control is
-  listed as `reclassified` and is not credited as removed. Blocked, unreachable and a zero
-  residual hold "within the tested model, scope and budget" only.
+  listed as `reclassified` and is not credited as removed; a control whose re-run loses
+  evidence on any hop is `unmeasured`, never credited. Money counts only for invariants the
+  oracle confirmed, and a crashed check or impact extractor is an evidence gap even beside a
+  positive verdict. The hop budget is cooperative: async work is cancelled at the deadline,
+  and synchronous work that overruns it is discarded as `unverified`. Chain runs share the
+  sandbox state and control plane, so `run_chain` serializes them (one run at a time per
+  event loop). Blocked, unreachable and a zero residual hold "within the tested model,
+  scope and budget" only.
   API change: the what-if's `greedy`, `realized_vnd` and `realized_removed_vnd` fields are
   replaced by `verified_ranking` / `conditional_ranking`, `verified_realized_vnd` /
   `conditional_realized_vnd` (nullable, plus `*_measured_vnd`, `evidence`, `unverified_hops`,
