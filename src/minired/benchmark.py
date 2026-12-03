@@ -1,13 +1,16 @@
 """Business-value benchmark of control-prioritisation strategies (roadmap R0.7, R1 §9.2).
 
-Question: with the SAME control set, effort budget, initial state, scenario and evidence
-policy, which prioritisation strategy leaves the least residual exposure?
+Question: with the SAME control set, effort budget cap, initial state, scenario and
+evidence policy, which prioritisation strategy leaves the least residual exposure?
 
 Harness, per scenario (a breach profile run as a chain over the ecosystem trust model):
 
-1. every strategy produces an ordering of the control set (``Strategy.prioritise``);
+0. one shared assessment (a no-control chain run) produces the scenario's findings, which
+   every strategy may read: this is the common scenario evidence;
+1. every strategy produces an ordering of the control set (``Strategy.prioritise``), from
+   a private copy of the scenario context so a plug-in cannot change the shared inputs;
 2. one shared rule, :func:`select_within_budget`, turns each ordering into the set of
-   controls that fits the effort budget, identically for every strategy;
+   controls that fits the effort budget cap, identically for every strategy;
 3. one shared evaluator re-executes the chain with exactly that set enabled and records
    the residual exposure. The evaluator never depends on which strategy chose the set.
 
@@ -27,6 +30,7 @@ import json
 import subprocess
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional, Protocol
@@ -46,11 +50,21 @@ _ROOT = Path(__file__).resolve().parents[2]
 NOT_MEASURED = "not measured"
 SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 REALIZED = (ImpactKind.UNAUTHORIZED_TRANSFER.value, ImpactKind.FINANCIAL_LOSS.value)
+MONEY_KINDS = [k.value for k in ImpactKind if k != ImpactKind.DATA_EXPOSURE]
+EVIDENCE_CLASSES = ("observed", "conditional")
 
 
 # --------------------------------------------------------------------------- #
 # Inputs and the strategy interface                                            #
 # --------------------------------------------------------------------------- #
+class BaselineFinding(BaseModel):
+    """One hop the shared no-control assessment verified (common scenario evidence)."""
+
+    playbook: str
+    invariants_violated: list[str] = Field(default_factory=list)
+    depends_on_modeled: bool = False
+
+
 class ScenarioContext(BaseModel):
     """Everything a strategy MAY use. Each strategy declares in ``inputs`` what it reads."""
 
@@ -63,7 +77,13 @@ class ScenarioContext(BaseModel):
     start_capabilities: list[str]
     controls: list[str]                       # the shared control set
     effort: dict[str, int]                    # control -> effort points (shared)
+    control_fixes: dict[str, str]             # control -> primitive it fixes (control plane)
     control_severity: dict[str, str]          # control -> severity of the invariant it protects
+    baseline_findings: list[BaselineFinding] = Field(default_factory=list)
+
+    @property
+    def verified_primitives(self) -> set[str]:
+        return {f.playbook for f in self.baseline_findings}
 
 
 class Ranking(BaseModel):
@@ -74,9 +94,15 @@ class Ranking(BaseModel):
 
 class Strategy(Protocol):
     name: str
-    inputs: list[str]                         # documented inputs, copied into the results
+    # Copied into the results. Keys: ranking_inputs (list), sandbox_replay (str),
+    # scenario_scoped (bool), evaluator_overlap (str).
+    inputs: dict
 
     async def prioritise(self, ctx: ScenarioContext) -> Ranking: ...
+
+
+SHARED_FINDINGS = ("shared no-control assessment findings: the hops the no-control chain run "
+                   "verified (common scenario evidence, given to every arm)")
 
 
 def _cheap_then_id(ctx: ScenarioContext, controls) -> list[str]:
@@ -85,17 +111,34 @@ def _cheap_then_id(ctx: ScenarioContext, controls) -> list[str]:
 
 
 class SeverityStrategy:
-    """Highest severity of the invariant a control protects first; then cheaper; then id."""
+    """Controls for findings the shared assessment verified first, then the rest. Within each
+    group: highest severity of the invariant the control protects, then cheaper, then id."""
 
     name = "severity"
-    inputs = ["control -> protected invariant (control plane metadata)",
-              "invariant severity (config/invariants)", "control effort (ecosystem model)"]
+    inputs = {
+        "ranking_inputs": [
+            "control set and effort points (ecosystem model)",
+            "control -> primitive it fixes and the invariant it protects (control plane metadata)",
+            "invariant severity (config/invariants)",
+            SHARED_FINDINGS + "; used only to put controls for verified findings first",
+        ],
+        "sandbox_replay": "none",
+        "scenario_scoped": True,
+        "evaluator_overlap": "none: ranks without executing anything; the shared findings come "
+                             "from the same no-control run every arm can read",
+    }
 
     async def prioritise(self, ctx: ScenarioContext) -> Ranking:
-        order = sorted(ctx.controls, key=lambda c: (
-            -SEVERITY_RANK.get(ctx.control_severity.get(c, "info"), 0), ctx.effort[c], c))
-        return Ranking(order=order, rationale={c: f"severity={ctx.control_severity.get(c)}, "
-                                                  f"effort={ctx.effort[c]}" for c in order})
+        found = ctx.verified_primitives
+
+        def key(c):
+            return (ctx.control_fixes[c] not in found,
+                    -SEVERITY_RANK.get(ctx.control_severity.get(c, "info"), 0), ctx.effort[c], c)
+
+        order = sorted(ctx.controls, key=key)
+        return Ranking(order=order, rationale={
+            c: f"{'verified finding' if ctx.control_fixes[c] in found else 'no verified finding'}, "
+               f"severity={ctx.control_severity.get(c)}, effort={ctx.effort[c]}" for c in order})
 
 
 def static_reachable(ctx: ScenarioContext, removed: set[str]) -> set[str]:
@@ -116,19 +159,31 @@ def static_reachable(ctx: ScenarioContext, removed: set[str]) -> set[str]:
 
 class GraphChokepointStrategy:
     """Greedy choke-point coverage: at each step the control whose primitive, if removed from
-    the static attack graph, cuts the most still-reachable primitives per effort point."""
+    the attack graph, cuts the most still-reachable primitives per effort point. The graph is
+    the trust model restricted to primitives the shared assessment verified."""
 
     name = "graph-chokepoint"
-    inputs = ["ecosystem trust model: requires/grants per primitive (all edges, observed and modeled)",
-              "breach profile start capabilities", "control -> primitive it fixes (control plane metadata)",
-              "control effort (ecosystem model)"]
+    inputs = {
+        "ranking_inputs": [
+            "ecosystem trust model: requires/grants per primitive (observed and modeled edges "
+            "treated alike)",
+            "breach profile start capabilities",
+            "control set and effort points (ecosystem model)",
+            "control -> primitive it fixes (control plane metadata)",
+            SHARED_FINDINGS + "; primitives it did not verify are dropped from the graph",
+        ],
+        "sandbox_replay": "none",
+        "scenario_scoped": True,
+        "evaluator_overlap": "none: static graph computation; no money, no counterfactual runs",
+    }
 
     async def prioritise(self, ctx: ScenarioContext) -> Ranking:
-        fixes = {c: control_plane.CONTROLS[c]["playbook"] for c in ctx.controls}
+        fixes = ctx.control_fixes
+        unverified = {p.id for p in ctx.ecosystem.primitives} - ctx.verified_primitives
         chosen: list[str] = []
         rationale: dict[str, str] = {}
         while True:
-            removed = {fixes[c] for c in chosen}
+            removed = unverified | {fixes[c] for c in chosen}
             now = static_reachable(ctx, removed)
             best = None
             for c in ctx.controls:
@@ -148,15 +203,34 @@ class GraphChokepointStrategy:
         return Ranking(order=chosen + tail, rationale=rationale)
 
 
+_ADJUDICATION = ("playbook registry invariant targets (config/playbooks/registry.yaml), Policy "
+                 "Oracle verdicts and the registered financial impact extractors")
+
+
 class RedRadiusChainWhatIfStrategy:
     """RedRadius as on main: ``chain.chain_what_if`` greedy order (most realized VND removed
     per effort point, by re-executing the chain). Controls it does not pick are appended
     cheapest first. Swap in the FR-09 verified ranking by registering another strategy."""
 
     name = "redradius-chain-whatif"
-    inputs = ["ecosystem trust model", "breach profile start capabilities", "control effort",
-              "counterfactual re-execution in the synthetic sandbox (oracle verdicts + observed "
-              "financial impact), as main's chain_what_if does"]
+    inputs = {
+        "ranking_inputs": [
+            "ecosystem trust model: requires/grants/grant_basis per primitive",
+            "breach profile start capabilities",
+            "control set and effort points (ecosystem model)",
+            "control plane: which control fixes which primitive, and the ability to enable it",
+            "registered primitive executors (minired.attacks.ATTACKS)",
+            _ADJUDICATION,
+        ],
+        "sandbox_replay": "yes: re-executes the whole chain for the no-control set and, at every "
+                          "greedy step, for chosen+[c] for each remaining control c",
+        "scenario_scoped": True,
+        "evaluator_overlap": "high: it scores candidate sets with the same run_chain, oracle and "
+                             "extractors the evaluator uses. Every greedy prefix of its ranking is a "
+                             "control set it has already measured exactly as the evaluator will, so "
+                             "where a budget selection equals a prefix it ranked on the evaluator's "
+                             "own measurement.",
+    }
 
     async def prioritise(self, ctx: ScenarioContext) -> Ranking:
         rep = await chain_what_if(ctx.profile_path, ctx.ecosystem_path)
@@ -175,8 +249,20 @@ class RedRadiusIsolatedWhatIfStrategy:
     locked funds, then potential exposure. Shown to separate the cascade effect."""
 
     name = "redradius-whatif"
-    inputs = ["control -> primitive it fixes (control plane metadata)",
-              "counterfactual re-execution of each primitive in isolation in the synthetic sandbox"]
+    inputs = {
+        "ranking_inputs": [
+            "every registered primitive (minired.attacks.ATTACKS, P1-P9), whatever the scenario",
+            "control set (the shared one) and the control plane: which control fixes which "
+            "primitive, and the ability to enable it",
+            _ADJUDICATION,
+        ],
+        "sandbox_replay": "yes: runs each primitive in isolation (sandbox reset per primitive) with "
+                          "no controls, once per control, and once with all controls",
+        "scenario_scoped": False,
+        "evaluator_overlap": "partial: same oracle and extractors as the evaluator, but on isolated "
+                             "primitives with no breach profile or trust model; it never scores a "
+                             "chained control set. It does not read effort points.",
+    }
 
     async def prioritise(self, ctx: ScenarioContext) -> Ranking:
         rep = await what_if(control_ids=ctx.controls)
@@ -203,7 +289,8 @@ def register_strategy(cls: type) -> type:
 # --------------------------------------------------------------------------- #
 def select_within_budget(order: list[str], effort: dict[str, int], budget: int) -> list[str]:
     """The equal-budget rule, identical for every strategy: walk the ordering and take a
-    control if it still fits the remaining effort budget; otherwise skip it and go on."""
+    control if it still fits the remaining effort budget cap; otherwise skip it and go on.
+    The cap is shared; the actual spend can be lower (reported as effort_spent)."""
     picked, spent = [], 0
     for c in order:
         if spent + effort[c] <= budget:
@@ -212,52 +299,124 @@ def select_within_budget(order: list[str], effort: dict[str, int], budget: int) 
     return picked
 
 
+# Execution counting. The executors in ATTACKS are wrapped once (reference-counted) and
+# each wrapper credits the counters active in the CURRENT context, so overlapping or
+# concurrent count_executions() blocks never see each other's calls, and the original
+# executors come back when the last block exits.
+_ACTIVE_COUNTERS: ContextVar[tuple] = ContextVar("r07_active_counters", default=())
+_INSTALLED: dict = {"depth": 0, "originals": {}}
+
+
+def _counted(fn):
+    async def counted(*a, **kw):
+        for counter in _ACTIVE_COUNTERS.get():
+            counter["n"] += 1
+        return await fn(*a, **kw)
+    counted.r07_original = fn
+    return counted
+
+
 @contextmanager
 def count_executions() -> Iterator[dict]:
-    """Count primitive executions against the sandbox (every ``ATTACKS[pb](proxy)`` call)."""
+    """Count primitive executions against the sandbox (every ``ATTACKS[pb](proxy)`` call)
+    made from this context, including tasks it starts."""
+    if _INSTALLED["depth"] == 0:
+        _INSTALLED["originals"] = dict(ATTACKS)
+        ATTACKS.update({k: _counted(v) for k, v in _INSTALLED["originals"].items()})
+    _INSTALLED["depth"] += 1
     counter = {"n": 0}
-    original = dict(ATTACKS)
-
-    def wrap(fn):
-        async def counted(*a, **kw):
-            counter["n"] += 1
-            return await fn(*a, **kw)
-        return counted
-
-    ATTACKS.update({k: wrap(v) for k, v in original.items()})
+    _ACTIVE_COUNTERS.set(_ACTIVE_COUNTERS.get() + (counter,))
     try:
         yield counter
     finally:
-        ATTACKS.update(original)
-
-
-def _nonzero(totals: dict[str, int]) -> dict[str, int]:
-    return {k: v for k, v in totals.items() if v}
+        _ACTIVE_COUNTERS.set(tuple(c for c in _ACTIVE_COUNTERS.get() if c is not counter))
+        _INSTALLED["depth"] -= 1
+        if _INSTALLED["depth"] == 0:
+            for k, fn in _INSTALLED["originals"].items():
+                if getattr(ATTACKS.get(k), "r07_original", None) is fn:
+                    ATTACKS[k] = fn
+            _INSTALLED["originals"] = {}
 
 
 def _data_items(impact) -> int:
     return sum(1 for i in impact.items if i.kind == ImpactKind.DATA_EXPOSURE)
 
 
+def verified_paths(rep: ChainReport) -> dict[str, str]:
+    """Every verified attack path in one chain run, with its evidence class.
+
+    A path is a sequence of verified hops that starts at an entry hop (one that needed only
+    the breach profile's capabilities) and follows ``enabled_by`` links: each hop was enabled
+    by capabilities the previous hop granted in that run. A path ends at any verified hop, so
+    two routes into the same hop are two paths. Class ``conditional`` if any hop on it depends
+    on a modeled propagation edge or any hop before the last granted through one; otherwise
+    ``observed``. Keys are hop ids joined by ``>``."""
+    hops = {h.playbook: h for h in rep.hops if h.playbook in set(rep.verified)}
+    memo: dict[str, list[tuple[str, ...]]] = {}
+
+    def ending_at(pid: str) -> list[tuple[str, ...]]:
+        if pid not in memo:
+            preds = [e for e in hops[pid].enabled_by if e in hops]
+            memo[pid] = [(pid,)] if not preds else [p + (pid,) for e in preds for p in ending_at(e)]
+        return memo[pid]
+
+    out = {}
+    for pid in hops:
+        for path in ending_at(pid):
+            conditional = (any(hops[p].depends_on_modeled for p in path)
+                           or any(hops[p].grant_basis == "modeled" for p in path[:-1]))
+            out[">".join(path)] = "conditional" if conditional else "observed"
+    return dict(sorted(out.items()))
+
+
 def exposure(rep: ChainReport) -> dict:
     """Observed and conditional (modeled-path) exposure, per category, never summed."""
     obs, mod = rep.observed_impact, rep.modeled_impact
+    verified = set(rep.verified)
     return {
-        "observed_vnd": {k.value: obs.totals_vnd.get(k.value, 0) for k in ImpactKind
-                         if k != ImpactKind.DATA_EXPOSURE},
-        "conditional_vnd": {k.value: mod.totals_vnd.get(k.value, 0) for k in ImpactKind
-                            if k != ImpactKind.DATA_EXPOSURE},
+        "observed_vnd": {k: obs.totals_vnd.get(k, 0) for k in MONEY_KINDS},
+        "conditional_vnd": {k: mod.totals_vnd.get(k, 0) for k in MONEY_KINDS},
         "observed_data_exposure_items": _data_items(obs),
         "conditional_data_exposure_items": _data_items(mod),
-        "verified_hops": sorted(rep.verified),
+        "verified_hops": {
+            "observed": sorted(h.playbook for h in rep.hops
+                               if h.playbook in verified and not h.depends_on_modeled),
+            "conditional": sorted(h.playbook for h in rep.hops
+                                  if h.playbook in verified and h.depends_on_modeled),
+        },
+        "verified_paths": verified_paths(rep),
+    }
+
+
+def blocked(base: dict, res: dict) -> dict:
+    """Hops and paths verified with no controls but not with the selection, per evidence
+    class (the class each had with no controls)."""
+    res_hops = set(res["verified_hops"]["observed"]) | set(res["verified_hops"]["conditional"])
+    return {
+        "hops_blocked": {cls: sorted(set(base["verified_hops"][cls]) - res_hops)
+                         for cls in EVIDENCE_CLASSES},
+        "paths_blocked": {cls: sorted(p for p, c in base["verified_paths"].items()
+                                      if c == cls and p not in res["verified_paths"])
+                          for cls in EVIDENCE_CLASSES},
     }
 
 
 async def evaluate(ctx: ScenarioContext, controls: list[str]) -> ChainReport:
     """The shared evaluator: re-run the chain with exactly ``controls`` enabled."""
-    profile = load_breach_profile(ctx.profile_path)
-    return await run_chain(ctx.ecosystem, ctx.start_capabilities, breach_id=profile.id,
+    return await run_chain(ctx.ecosystem, ctx.start_capabilities, breach_id=ctx.scenario_id,
                            control_ids=controls)
+
+
+async def assess_baseline(ctx: ScenarioContext) -> ChainReport:
+    """The shared assessment: one no-control chain run; its verified hops become
+    ``ctx.baseline_findings``, which every strategy may read."""
+    rep = await evaluate(ctx, [])
+    verified = set(rep.verified)
+    ctx.baseline_findings = [
+        BaselineFinding(playbook=h.playbook, invariants_violated=h.invariants_violated,
+                        depends_on_modeled=h.depends_on_modeled)
+        for h in rep.hops if h.playbook in verified]
+    return rep
 
 
 # --------------------------------------------------------------------------- #
@@ -279,6 +438,7 @@ def build_context(profile_path: Path, ecosystem_path: Path, invariants_path: Pat
         scenario_id=profile.id, profile_path=profile_path, ecosystem_path=ecosystem_path,
         ecosystem=eco, start_capabilities=list(profile.granted_scopes), controls=controls,
         effort={c: eco.effort(c) for c in controls},
+        control_fixes={c: control_plane.CONTROLS[c]["playbook"] for c in controls},
         control_severity={c: sev.get(control_plane.CONTROLS[c]["invariant"], "info") for c in controls},
     )
 
@@ -292,12 +452,13 @@ def _git_commit() -> str:
 
 
 async def run_benchmark(config: dict, strategy_names: Optional[list[str]] = None) -> dict:
-    """Run every strategy on every scenario at every budget; return the results document."""
+    """Run every strategy on every scenario at every budget cap; return the results document.
+    Strategies run one after another, each on its own deep copy of the scenario context."""
     names = strategy_names or config["strategies"]
     unknown = [n for n in names if n not in STRATEGIES]
     if unknown:
         raise ValueError(f"unknown strategy: {unknown}")
-    budgets = sorted(int(b) for b in config["budgets"])
+    budgets = sorted({int(b) for b in config["budgets"]})
     cfg_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:12]
     started = datetime.now(timezone.utc)
     run_id = f"R07-{cfg_hash}-{started.strftime('%Y%m%dT%H%M%SZ')}"
@@ -307,14 +468,16 @@ async def run_benchmark(config: dict, strategy_names: Optional[list[str]] = None
     scenarios = []
     for prof in config["scenarios"]:
         ctx = build_context(_ROOT / prof, eco_path, inv_path)
-        base = exposure(await evaluate(ctx, []))
+        with count_executions() as shared_runs:
+            base = exposure(await assess_baseline(ctx))
         everything = exposure(await evaluate(ctx, ctx.controls))
         arms = []
         for name in names:
             strat = STRATEGIES[name]()
+            private = ctx.model_copy(deep=True)          # a plug-in cannot alter shared inputs
             with count_executions() as counter:
                 t0 = time.perf_counter()
-                ranking = await strat.prioritise(ctx)
+                ranking = await strat.prioritise(private)
                 seconds = time.perf_counter() - t0
             if sorted(ranking.order) != sorted(ctx.controls):
                 raise ValueError(f"{name} must order exactly the shared control set")
@@ -322,13 +485,15 @@ async def run_benchmark(config: dict, strategy_names: Optional[list[str]] = None
             for b in budgets:
                 chosen = select_within_budget(ranking.order, ctx.effort, b)
                 res = exposure(await evaluate(ctx, chosen))
+                spent = sum(ctx.effort[c] for c in chosen)
                 results.append({
                     "run_id": f"{run_id}/{ctx.scenario_id}/{name}/B{b}",
-                    "budget": b,
+                    "budget_cap": b,
                     "selected_controls": chosen,
-                    "effort_spent": sum(ctx.effort[c] for c in chosen),
+                    "effort_spent": spent,
+                    "unspent": b - spent,
                     "residual": res,
-                    "paths_blocked": sorted(set(base["verified_hops"]) - set(res["verified_hops"])),
+                    **blocked(base, res),
                     "legitimate_flow_pass_rate": NOT_MEASURED,
                 })
             arms.append({
@@ -341,6 +506,10 @@ async def run_benchmark(config: dict, strategy_names: Optional[list[str]] = None
         scenarios.append({
             "scenario": ctx.scenario_id, "breach_profile": _rel(ctx.profile_path),
             "start_capabilities": ctx.start_capabilities,
+            "shared_assessment": {
+                "findings": [f.model_dump() for f in ctx.baseline_findings],
+                "primitive_executions": shared_runs["n"],
+            },
             "baseline_no_controls": base, "all_controls": everything, "strategies": arms,
         })
 
@@ -352,21 +521,41 @@ async def run_benchmark(config: dict, strategy_names: Optional[list[str]] = None
         "code_commit": _git_commit(),
         "config": config,
         "config_hash": cfg_hash,
+        "budget_caps": budgets,
         "shared_conditions": {
             "control_set": shared.controls,
             "effort_points": shared.effort,
-            "budget_rule": "walk the strategy's ordering; take a control if it fits the remaining "
-                           "budget, otherwise skip it and continue (select_within_budget)",
+            "budget_rule": "the budget is a shared CAP: walk the strategy's ordering; take a control "
+                           "if it fits the remaining cap, otherwise skip it and continue "
+                           "(select_within_budget). Actual spend can be below the cap and is "
+                           "reported per cell as effort_spent / unspent.",
             "initial_state": "sandbox reset once per chain run; no control enabled except the selection",
-            "evaluator": "the same chain re-execution with the selected controls; Policy Oracle "
-                         "verdicts + observed financial impact (evidence policy shared by all arms)",
+            "shared_assessment": "one no-control chain run per scenario; its verified hops are given "
+                                 "to every strategy as findings (common scenario evidence). Its "
+                                 "primitive executions are reported once per scenario, not per arm.",
+            "adjudication_policy": "the evaluator scores every arm's selection with the same chain "
+                                   "re-execution, " + _ADJUDICATION + ". This is the shared evidence "
+                                   "policy; whether a strategy also uses it to RANK is declared per "
+                                   "arm in inputs.sandbox_replay and inputs.evaluator_overlap.",
+            "isolation": "strategies run serially; each ranks on a deep copy of the scenario context, "
+                         "and the budget rule and evaluator use the harness's own copy",
             "stochastic_components": "none: deterministic chain planner, no LLM, no random seed used",
         },
         "metric_definitions": {
-            "residual.observed_vnd": "per impact category, from hops reached only through observed edges",
+            "residual.observed_vnd": "per impact category, from hops that need no modeled propagation edge",
             "residual.conditional_vnd": "per impact category, from hops that depend on a modeled "
                                         "(assumed) propagation edge; reported separately, never summed",
-            "paths_blocked": "hops verified with no controls that are not verified with the selection",
+            "residual.*_data_exposure_items": "count of cross-tenant data exposures (no VND amount)",
+            "verified_paths": "attack paths in the run: sequences of verified hops from an entry hop "
+                              "(needs only the profile's capabilities) along enabled_by links, ending "
+                              "at any verified hop; classed conditional if any hop on it depends on, "
+                              "or any earlier hop grants through, a modeled edge",
+            "paths_blocked": "verified paths with no controls that are not verified paths with the "
+                             "selection, per evidence class (two routes into one hop count twice)",
+            "hops_blocked": "hops verified with no controls that are not verified with the "
+                            "selection, per evidence class (a hop-level proxy, not a path count)",
+            "budget_cap / effort_spent / unspent": "the shared cap, the effort the selection actually "
+                                                   "uses, and the difference",
             "re_executions": "primitive executions against the sandbox the strategy made to rank",
             "assessment_seconds": "wall-clock time of the strategy's ranking step (machine-dependent)",
             "legitimate_flow_pass_rate": "needs the FR-11 business-regression gate, not on main: "
@@ -382,18 +571,27 @@ LIMITATIONS = [
     "vulnerabilities. No claim of general or market-wide superiority follows from it.",
     "Each control fixes exactly one seeded vulnerability, so the control set is small (9) and "
     "the budget sweep is coarse.",
-    "The RedRadius arms measure in the same deterministic sandbox and with the same oracle the "
-    "evaluator uses. Their advantage on residual realized VND is therefore partly by construction; "
-    "the price is shown as re_executions and assessment_seconds. Whether sandbox measurements "
-    "transfer to a real system is not tested here.",
+    "Unequal ranking evidence: the baselines rank on configuration plus the shared no-control "
+    "findings; the RedRadius arms also replay the sandbox to measure candidate control sets. "
+    "The chain arm replays with the same run_chain, oracle and extractors the evaluator uses, "
+    "so it has measured some of the exact sets it is later scored on. Its advantage on residual "
+    "realized VND is therefore partly by construction, and this pilot compares workflows with "
+    "different evidence costs (re_executions, assessment_seconds), not strategies at equal "
+    "ranking information. Whether sandbox measurements transfer to a real system is not tested.",
+    "The isolated RedRadius arm ranks on all registered primitives with no breach profile or "
+    "trust model, so its ordering is the same for every scenario.",
     "The RedRadius chain arm uses main's chain_what_if, which ranks by realized VND over observed "
     "AND modeled paths (FR-09 verified ranking is not on main). Its greedy optimises realized VND "
-    "only, so locked funds and potential exposure are not its objective.",
+    "only, so locked funds, potential exposure and data exposure are not its objective.",
     "Legitimate-flow pass rate needs the FR-11 business-regression gate, which is not on main: "
     "not measured. No control here is a fully validated recommendation.",
+    "The budget is a shared cap. Under the skip-and-continue rule some selections spend less "
+    "than the cap; effort_spent is shown for every cell, so equal caps are not equal spend.",
+    "Paths follow the enabled_by links the chain recorded in that run: a provider hop verified "
+    "only after a hop it could have enabled is not counted as a route into it.",
     "Data exposure carries no VND amount; it is reported as an item count.",
     "Severity comes from the example invariants file; the graph baseline uses the static trust "
-    "model and treats every edge as exploitable.",
+    "model (pruned to verified findings) and treats every remaining edge as exploitable.",
     "assessment_seconds is wall-clock on one machine and not deterministic; all other figures "
     "are deterministic for a given commit and config.",
 ]
@@ -406,19 +604,37 @@ def _realized(vnd: dict) -> int:
     return sum(vnd.get(k, 0) for k in REALIZED)
 
 
+def _dimensions(r: dict) -> list[int]:
+    """Every residual category compared by dominance: 4 observed VND kinds, 4 conditional
+    VND kinds, and the observed and conditional data-exposure item counts."""
+    return ([r["observed_vnd"].get(k, 0) for k in MONEY_KINDS]
+            + [r["conditional_vnd"].get(k, 0) for k in MONEY_KINDS]
+            + [r["observed_data_exposure_items"], r["conditional_data_exposure_items"]])
+
+
 def _dominates(a: dict, b: dict) -> bool:
-    """a is no worse than b in every observed and conditional category, better in one."""
-    va = list(a["observed_vnd"].values()) + list(a["conditional_vnd"].values())
-    vb = list(b["observed_vnd"].values()) + list(b["conditional_vnd"].values())
+    """a is no worse than b in every residual category (money and data exposure), better in one."""
+    va, vb = _dimensions(a), _dimensions(b)
     return all(x <= y for x, y in zip(va, vb)) and any(x < y for x, y in zip(va, vb))
 
 
-def _fmt(vnd: dict) -> str:
-    nz = _nonzero(vnd)
-    return ", ".join(f"{k} {v:,}".replace(",", ".") for k, v in nz.items()) if nz else "0"
+def _fmt(r: dict, cls: str) -> str:
+    parts = [f"{k} {v:,}".replace(",", ".") for k, v in r[f"{cls}_vnd"].items() if v]
+    if r[f"{cls}_data_exposure_items"]:
+        parts.append(f"data_exposure {r[f'{cls}_data_exposure_items']} item(s)")
+    return ", ".join(parts) if parts else "0"
+
+
+def _pair(d: dict) -> str:
+    return f"{len(d['observed'])} / {len(d['conditional'])}"
+
+
+def _by_cap(arm: dict) -> dict[int, dict]:
+    return {r["budget_cap"]: r for r in arm["results"]}
 
 
 def render_summary(doc: dict) -> str:
+    caps = doc["budget_caps"]
     lines = [
         "# R0.7 control-prioritisation benchmark: pilot results",
         "",
@@ -432,34 +648,52 @@ def render_summary(doc: dict) -> str:
         "",
         f"- Control set (shared): {', '.join(doc['shared_conditions']['control_set'])}",
         f"- Effort points: {', '.join(f'{c}={v}' for c, v in doc['shared_conditions']['effort_points'].items())}",
-        f"- Budgets (effort points): {', '.join(str(b) for b in doc['config']['budgets'])}",
+        f"- Budget caps (effort points): {', '.join(str(b) for b in caps)}",
         f"- Budget rule: {doc['shared_conditions']['budget_rule']}",
-        f"- Evaluator: {doc['shared_conditions']['evaluator']}",
+        f"- Shared assessment: {doc['shared_conditions']['shared_assessment']}",
+        f"- Evaluator and evidence policy: {doc['shared_conditions']['adjudication_policy']}",
         "- Legitimate-flow pass rate: **not measured** (needs FR-11).",
         "",
         "Amounts are VND observed in the synthetic sandbox. *Observed* and *conditional* "
-        "(modeled-path) exposure are listed separately and never added together.",
+        "(modeled-path) exposure are listed separately and never added together. Data exposure "
+        "has no amount and is shown as an item count. Blocked hops and blocked paths are shown "
+        "as observed / conditional.",
+        "",
+        "## What each strategy ranks on",
+        "",
+        "| Strategy | Ranking inputs | Sandbox replay to rank | Scenario-scoped | Overlap with the evaluator |",
+        "|---|---|---|---|---|",
     ]
+    for arm in doc["scenarios"][0]["strategies"]:
+        inp = arm["inputs"]
+        lines.append(f"| {arm['strategy']} | {'; '.join(inp.get('ranking_inputs', []))} | "
+                     f"{inp.get('sandbox_replay', '')} | {inp.get('scenario_scoped', '')} | "
+                     f"{inp.get('evaluator_overlap', '')} |")
     for sc in doc["scenarios"]:
         base = sc["baseline_no_controls"]
         lines += [
             "", f"## Scenario `{sc['scenario']}`", "",
-            f"No controls: observed {_fmt(base['observed_vnd'])}; conditional "
-            f"{_fmt(base['conditional_vnd'])}; {len(base['verified_hops'])} verified hops.",
-            "", "| Strategy | Re-executions | Ranking time (s) | Ranking |", "|---|---|---|---|",
+            f"No controls: observed {_fmt(base, 'observed')}; conditional "
+            f"{_fmt(base, 'conditional')}; verified hops {_pair(base['verified_hops'])}; verified "
+            f"paths {sum(c == 'observed' for c in base['verified_paths'].values())} / "
+            f"{sum(c == 'conditional' for c in base['verified_paths'].values())}. Shared "
+            f"assessment: {sc['shared_assessment']['primitive_executions']} primitive executions.",
+            "", "| Strategy | Re-executions to rank | Ranking time (s) | Ranking |", "|---|---|---|---|",
         ]
         for arm in sc["strategies"]:
             lines.append(f"| {arm['strategy']} | {arm['re_executions']} | "
                          f"{arm['assessment_seconds']} | {' > '.join(arm['ranking'])} |")
-        lines += ["", "| Budget | Strategy | Selected | Residual observed | Residual conditional "
-                      "| Paths blocked | Legit-flow pass |", "|---|---|---|---|---|---|---|"]
-        for i, b in enumerate(doc["config"]["budgets"]):
+        lines += ["", "| Cap | Spent | Strategy | Selected | Residual observed | Residual conditional "
+                      "| Hops blocked | Paths blocked | Legit-flow pass |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        for b in caps:
             for arm in sc["strategies"]:
-                r = arm["results"][i]
+                r = _by_cap(arm)[b]
                 lines.append(
-                    f"| {b} | {arm['strategy']} | {', '.join(r['selected_controls']) or '-'} | "
-                    f"{_fmt(r['residual']['observed_vnd'])} | {_fmt(r['residual']['conditional_vnd'])} | "
-                    f"{len(r['paths_blocked'])} | {r['legitimate_flow_pass_rate']} |")
+                    f"| {b} | {r['effort_spent']} | {arm['strategy']} | "
+                    f"{', '.join(r['selected_controls']) or '-'} | {_fmt(r['residual'], 'observed')} | "
+                    f"{_fmt(r['residual'], 'conditional')} | {_pair(r['hops_blocked'])} | "
+                    f"{_pair(r['paths_blocked'])} | {r['legitimate_flow_pass_rate']} |")
     lines += ["", "## What the data shows", ""] + _findings(doc) + [
         "", "## Limitations", ""] + [f"- {x}" for x in doc["limitations"]] + [""]
     return "\n".join(lines)
@@ -469,13 +703,15 @@ def _findings(doc: dict) -> list[str]:
     """Plain counts computed from the results; no claim beyond them. Observed and
     conditional exposure are compared separately, never added together."""
     names = [a["strategy"] for a in doc["scenarios"][0]["strategies"]]
-    cells = 0
+    cells = under = 0
     lowest = {cls: {n: 0 for n in names} for cls in ("observed_vnd", "conditional_vnd")}
     dominated_by = {n: {m: 0 for m in names} for n in names}
     for sc in doc["scenarios"]:
-        for i, _ in enumerate(doc["config"]["budgets"]):
+        for b in doc["budget_caps"]:
             cells += 1
-            res = {a["strategy"]: a["results"][i]["residual"] for a in sc["strategies"]}
+            cell = {a["strategy"]: _by_cap(a)[b] for a in sc["strategies"]}
+            under += sum(r["unspent"] > 0 for r in cell.values())
+            res = {n: r["residual"] for n, r in cell.items()}
             for cls, counts in lowest.items():
                 tot = {n: _realized(res[n][cls]) for n in names}
                 best = min(tot.values())
@@ -484,7 +720,7 @@ def _findings(doc: dict) -> list[str]:
             for n in names:
                 for m in names:
                     dominated_by[n][m] += m != n and _dominates(res[m], res[n])
-    out = [f"Over {cells} scenario x budget cells (ties count for every tied strategy). "
+    out = [f"Over {cells} scenario x budget-cap cells (ties count for every tied strategy). "
            "Realized VND = unauthorized_transfer + financial_loss, as main's what-if defines it.", "",
            "| Strategy | Lowest residual observed realized VND | Lowest residual conditional "
            "realized VND | Dominated in every category by |", "|---|---|---|---|"]
@@ -492,8 +728,11 @@ def _findings(doc: dict) -> list[str]:
         beaten = ", ".join(f"{m} ({k})" for m, k in dominated_by[n].items() if k) or "none"
         out.append(f"| {n} | {lowest['observed_vnd'][n]}/{cells} | "
                    f"{lowest['conditional_vnd'][n]}/{cells} | {beaten} |")
-    out += ["", "\"Dominated\" means another strategy left no more exposure in any observed or "
-            "conditional category and less in at least one, at the same budget. With two scenarios "
+    out += ["", "\"Dominated\" means another strategy, under the same budget cap, left no more "
+            "residual in any category (the four observed VND kinds, the four conditional VND kinds, "
+            "and the observed and conditional data-exposure item counts) and less in at least one. "
+            f"The cap is shared but spend is not matched: {under} of {cells * len(names)} "
+            "strategy cells spend less than the cap (see the Spent column). With two scenarios "
             "this is a pilot observation, not a general result."]
     return out
 

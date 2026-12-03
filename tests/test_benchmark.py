@@ -36,6 +36,7 @@ def test_budget_rule_takes_in_order_skips_what_does_not_fit_and_never_overspends
 @pytest.mark.asyncio
 async def test_severity_orders_by_invariant_severity_then_effort_then_id():
     c = ctx()
+    await bm.assess_baseline(c)
     order = (await bm.SeverityStrategy().prioritise(c)).order
     sev = [bm.SEVERITY_RANK[c.control_severity[x]] for x in order]
     assert sev == sorted(sev, reverse=True)
@@ -57,9 +58,13 @@ def test_static_reachability_uses_only_the_trust_model():
 
 @pytest.mark.asyncio
 async def test_graph_chokepoint_picks_the_pivot_first():
-    junior = (await bm.GraphChokepointStrategy().prioritise(ctx(JUNIOR))).order
+    jc = ctx(JUNIOR)
+    await bm.assess_baseline(jc)
+    junior = (await bm.GraphChokepointStrategy().prioritise(jc)).order
     assert junior[0] == "deeplink_tenant_check"          # P7 cuts 6 of 9 per 1 effort point
-    merchant = (await bm.GraphChokepointStrategy().prioritise(ctx(MERCHANT))).order
+    mc = ctx(MERCHANT)
+    await bm.assess_baseline(mc)
+    merchant = (await bm.GraphChokepointStrategy().prioritise(mc)).order
     assert merchant[0] == "kyc_stepup_authz"              # P4 cuts P4 + P3 per 1 effort point
     assert sorted(junior) == sorted(ctx().controls)
 
@@ -67,7 +72,7 @@ async def test_graph_chokepoint_picks_the_pivot_first():
 # ---- strategy interface ----------------------------------------------------- #
 class _ReverseStrategy:
     name = "test-reverse"
-    inputs = ["control ids only"]
+    inputs = {"ranking_inputs": ["control ids only"]}
 
     async def prioritise(self, c):
         return bm.Ranking(order=sorted(c.controls, reverse=True))
@@ -75,7 +80,7 @@ class _ReverseStrategy:
 
 class _BrokenStrategy:
     name = "test-broken"
-    inputs = []
+    inputs = {}
 
     async def prioritise(self, c):
         return bm.Ranking(order=c.controls[:2])
@@ -107,15 +112,15 @@ async def test_harness_runs_plugged_strategies_at_equal_budget(registered):
     for arm in sc["strategies"]:
         assert arm["inputs"], "every strategy documents its inputs"
         for r in arm["results"]:
-            assert r["effort_spent"] <= r["budget"]
+            assert r["effort_spent"] <= r["budget_cap"]
             assert r["effort_spent"] == sum(effort[c] for c in r["selected_controls"])
-            assert r["selected_controls"] == bm.select_within_budget(arm["ranking"], effort, r["budget"])
+            assert r["selected_controls"] == bm.select_within_budget(arm["ranking"], effort, r["budget_cap"])
             assert r["legitimate_flow_pass_rate"] == "not measured"
             assert set(r["residual"]) >= {"observed_vnd", "conditional_vnd", "verified_hops"}
             assert r["run_id"].startswith(doc["run_id"])
     # graph: kyc_stepup_authz blocks P4 and the P3 it enables (merchant-ops chain)
     graph = next(a for a in sc["strategies"] if a["strategy"] == "graph-chokepoint")
-    assert graph["results"][0]["paths_blocked"] == ["P3", "P4"]
+    assert graph["results"][0]["hops_blocked"] == {"observed": ["P4"], "conditional": ["P3"]}
     assert graph["re_executions"] == 0
     md = bm.render_summary(doc)
     assert "pilot" in md and "not measured" in md
@@ -143,3 +148,125 @@ async def test_redradius_chain_arm_uses_main_chain_whatif_and_counts_reexecution
     with bm.count_executions() as n:
         await bm.SeverityStrategy().prioritise(c)
     assert n["n"] == 0
+
+
+# ---- correction cycle 1 (RR-R07-R1 findings) --------------------------------- #
+from minired.chain import ChainReport, HopResult  # noqa: E402
+
+
+def _hop(pid, enabled_by=(), modeled=False, grant_basis="observed"):
+    return HopResult(playbook=pid, status="verified", enabled_by=list(enabled_by),
+                     depends_on_modeled=modeled, grant_basis=grant_basis)
+
+
+def test_f1_paths_differ_from_hops_on_a_converging_fixture():
+    base = ChainReport(breach_id="x", hops=[_hop("A"), _hop("B"), _hop("X", ["A", "B"])])
+    res = ChainReport(breach_id="x", hops=[_hop("A"), _hop("X", ["A"])])
+    assert bm.verified_paths(base) == {"A": "observed", "A>X": "observed",
+                                       "B": "observed", "B>X": "observed"}
+    out = bm.blocked(bm.exposure(base), bm.exposure(res))
+    assert out["hops_blocked"]["observed"] == ["B"]                 # X is still reached...
+    assert out["paths_blocked"]["observed"] == ["B", "B>X"]         # ...but one route into it is lost
+    cond = ChainReport(breach_id="x", hops=[_hop("A", grant_basis="modeled"), _hop("X", ["A"], True)])
+    assert bm.verified_paths(cond) == {"A": "observed", "A>X": "conditional"}
+
+
+@pytest.mark.asyncio
+async def test_f2_severity_ranks_controls_for_verified_findings_first():
+    m = ctx(MERCHANT)
+    await bm.assess_baseline(m)
+    order = (await bm.SeverityStrategy().prioritise(m)).order
+    assert order[:5] == ["promo_atomic_claim", "refund_idempotency_lock", "webhook_signature",
+                         "kyc_stepup_authz", "hold_cap_and_authz"]
+    assert bm.select_within_budget(order, m.effort, 1) == ["kyc_stepup_authz"]
+    assert bm.select_within_budget(order, m.effort, 2) == ["promo_atomic_claim"]
+
+
+def test_f3_every_arm_declares_complete_structured_inputs():
+    for name in ("severity", "graph-chokepoint", "redradius-chain-whatif", "redradius-whatif"):
+        inp = bm.STRATEGIES[name].inputs
+        assert set(inp) == {"ranking_inputs", "sandbox_replay", "scenario_scoped", "evaluator_overlap"}
+    for name in ("redradius-chain-whatif", "redradius-whatif"):
+        assert any("registry invariant targets" in x for x in bm.STRATEGIES[name].inputs["ranking_inputs"])
+    assert bm.STRATEGIES["redradius-whatif"].inputs["scenario_scoped"] is False
+    assert any("every registered primitive" in x
+               for x in bm.STRATEGIES["redradius-whatif"].inputs["ranking_inputs"])
+
+
+def test_f4_dominance_includes_data_exposure_counts():
+    money = {k: 0 for k in bm.MONEY_KINDS}
+    a = {"observed_vnd": money, "conditional_vnd": money,
+         "observed_data_exposure_items": 0, "conditional_data_exposure_items": 0}
+    b = {**a, "observed_data_exposure_items": 2}
+    assert bm._dominates(a, b) and not bm._dominates(b, a)
+    assert "data_exposure 2" in bm._fmt(b, "observed")
+
+
+@pytest.mark.asyncio
+async def test_f5_f6_summary_rows_use_recorded_cap_and_show_spend():
+    doc = await bm.run_benchmark({**CONFIG, "budgets": [3, 1], "strategies": ["severity"]})
+    assert doc["budget_caps"] == [1, 3]
+    arm = doc["scenarios"][0]["strategies"][0]
+    by_cap = {r["budget_cap"]: r for r in arm["results"]}
+    rows = [ln.split(" | ") for ln in bm.render_summary(doc).splitlines()
+            if ln.startswith("| ") and " | severity | " in ln and ln[2].isdigit()]
+    assert len(rows) == 2
+    for row in rows:
+        cap, spent, selected = int(row[0].strip("| ")), int(row[1]), row[3]
+        assert spent == by_cap[cap]["effort_spent"]
+        assert selected == (", ".join(by_cap[cap]["selected_controls"]) or "-")
+
+
+@pytest.mark.asyncio
+async def test_f7_overlapping_and_concurrent_counters_are_isolated_and_restore():
+    import asyncio
+    calls = []
+
+    async def stub(*a, **kw):
+        calls.append(1)
+
+    ATTACKS["PTEST"] = stub
+    try:
+        a = bm.count_executions(); ca = a.__enter__()
+        b = bm.count_executions(); cb = b.__enter__()
+        await ATTACKS["PTEST"]()
+        a.__exit__(None, None, None)
+        await ATTACKS["PTEST"]()
+        b.__exit__(None, None, None)
+        assert (ca["n"], cb["n"]) == (1, 2)
+        assert ATTACKS["PTEST"] is stub
+
+        async def worker(k):
+            with bm.count_executions() as c:
+                for _ in range(k):
+                    await ATTACKS["PTEST"]()
+                    await asyncio.sleep(0)
+                return c["n"]
+        assert await asyncio.gather(worker(2), worker(5)) == [2, 5]
+        assert ATTACKS["PTEST"] is stub
+    finally:
+        ATTACKS.pop("PTEST", None)
+
+
+class _MutatingStrategy:
+    name = "test-mutating"
+    inputs = {"ranking_inputs": ["context (and it tries to change it)"]}
+
+    async def prioritise(self, c):
+        c.effort = {k: 0 for k in c.effort}
+        c.start_capabilities.clear()
+        return bm.Ranking(order=list(c.controls))
+
+
+@pytest.mark.asyncio
+async def test_f7_a_plugin_cannot_change_shared_budget_or_evaluator_inputs():
+    bm.register_strategy(_MutatingStrategy)
+    try:
+        doc = await bm.run_benchmark({**CONFIG, "strategies": ["test-mutating", "severity"]})
+    finally:
+        bm.STRATEGIES.pop("test-mutating", None)
+    effort = doc["shared_conditions"]["effort_points"]
+    for arm in doc["scenarios"][0]["strategies"]:
+        for r in arm["results"]:
+            assert sum(effort[c] for c in r["selected_controls"]) <= r["budget_cap"]
+    assert doc["scenarios"][0]["start_capabilities"]
