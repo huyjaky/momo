@@ -100,7 +100,7 @@ python -m minired.benchmark --config config/benchmark/r07_pilot.yaml --out docs/
 Compares severity, graph choke-point and RedRadius what-if orderings under the same control
 set, effort budget, scenarios and evaluator (a chain re-execution). Strategies are pluggable
 (`minired.benchmark.register_strategy`). Results: [docs/benchmarks/r07/SUMMARY.md](docs/benchmarks/r07/SUMMARY.md).
-Two synthetic scenarios: a pilot, not a general result. Legitimate-flow pass rate is
+A pilot on two synthetic scenarios, not a general result. Legitimate-flow pass rate is
 `not measured` until the FR-11 regression gate exists.
 
 The engine is **pluggable**: playbooks and their invariant checks self-register,

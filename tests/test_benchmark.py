@@ -211,6 +211,10 @@ async def test_f5_f6_summary_rows_use_recorded_cap_and_show_spend():
     rows = [ln.split(" | ") for ln in bm.render_summary(doc).splitlines()
             if ln.startswith("| ") and " | severity | " in ln and ln[2].isdigit()]
     assert len(rows) == 2
+    md = bm.render_summary(doc)
+    assert "1 synthetic scenario(s)" in md and "Two synthetic" not in md   # from the data
+    assert doc["limitations"][0].startswith("Pilot: 1 synthetic scenario(s)")
+    assert "Blocked paths differ from blocked hops in" in md
     for row in rows:
         cap, spent, selected = int(row[0].strip("| ")), int(row[1]), row[3]
         assert spent == by_cap[cap]["effort_spent"]
@@ -270,3 +274,4 @@ async def test_f7_a_plugin_cannot_change_shared_budget_or_evaluator_inputs():
         for r in arm["results"]:
             assert sum(effort[c] for c in r["selected_controls"]) <= r["budget_cap"]
     assert doc["scenarios"][0]["start_capabilities"]
+

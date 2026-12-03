@@ -562,13 +562,17 @@ async def run_benchmark(config: dict, strategy_names: Optional[list[str]] = None
                                          "not measured",
         },
         "scenarios": scenarios,
-        "limitations": LIMITATIONS,
+        "limitations": limitations(len(scenarios)),
     }
 
 
+def limitations(n_scenarios: int) -> list[str]:
+    return [f"Pilot: {n_scenarios} synthetic scenario(s) (breach profiles) on one synthetic "
+            "ecosystem with seeded vulnerabilities. No claim of general or market-wide "
+            "superiority follows from it."] + LIMITATIONS
+
+
 LIMITATIONS = [
-    "Pilot: 2 synthetic scenarios (breach profiles) on one synthetic ecosystem with seeded "
-    "vulnerabilities. No claim of general or market-wide superiority follows from it.",
     "Each control fixes exactly one seeded vulnerability, so the control set is small (9) and "
     "the budget sweep is coarse.",
     "Unequal ranking evidence: the baselines rank on configuration plus the shared no-control "
@@ -641,7 +645,8 @@ def render_summary(doc: dict) -> str:
         f"Run `{doc['run_id']}` at commit `{doc['code_commit'][:12]}`, config hash "
         f"`{doc['config_hash']}`. Full data: `results.json`.",
         "",
-        "**Status: pilot.** Two synthetic scenarios on one synthetic ecosystem. These figures "
+        f"**Status: pilot.** {len(doc['scenarios'])} synthetic scenario(s) on one synthetic "
+        "ecosystem. These figures "
         "describe this sandbox only; they do not show that any strategy is better in general.",
         "",
         "## Setup",
@@ -703,7 +708,7 @@ def _findings(doc: dict) -> list[str]:
     """Plain counts computed from the results; no claim beyond them. Observed and
     conditional exposure are compared separately, never added together."""
     names = [a["strategy"] for a in doc["scenarios"][0]["strategies"]]
-    cells = under = 0
+    cells = under = path_differs = 0
     lowest = {cls: {n: 0 for n in names} for cls in ("observed_vnd", "conditional_vnd")}
     dominated_by = {n: {m: 0 for m in names} for n in names}
     for sc in doc["scenarios"]:
@@ -712,6 +717,8 @@ def _findings(doc: dict) -> list[str]:
             cell = {a["strategy"]: _by_cap(a)[b] for a in sc["strategies"]}
             under += sum(r["unspent"] > 0 for r in cell.values())
             res = {n: r["residual"] for n, r in cell.items()}
+            path_differs += sum(len(r["paths_blocked"][k]) != len(r["hops_blocked"][k])
+                                for r in cell.values() for k in EVIDENCE_CLASSES) > 0
             for cls, counts in lowest.items():
                 tot = {n: _realized(res[n][cls]) for n in names}
                 best = min(tot.values())
@@ -732,8 +739,12 @@ def _findings(doc: dict) -> list[str]:
             "residual in any category (the four observed VND kinds, the four conditional VND kinds, "
             "and the observed and conditional data-exposure item counts) and less in at least one. "
             f"The cap is shared but spend is not matched: {under} of {cells * len(names)} "
-            "strategy cells spend less than the cap (see the Spent column). With two scenarios "
-            "this is a pilot observation, not a general result."]
+            "strategy cells spend less than the cap (see the Spent column). With "
+            f"{len(doc['scenarios'])} scenario(s) this is a pilot observation, not a general result.",
+            "", f"Blocked paths differ from blocked hops in {path_differs} of {cells} cells. "
+            + ("In this topology every verified hop has a single enabler, so the two counts "
+               "coincide here; the path measure only diverges on converging routes (covered by a "
+               "test fixture, not by these scenarios)." if path_differs == 0 else "")]
     return out
 
 
