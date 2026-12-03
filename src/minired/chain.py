@@ -48,6 +48,11 @@ BLOCKED = "blocked"          # reachable, executed, oracle did NOT confirm (a co
 UNREACHABLE = "unreachable"  # required capabilities were never obtained
 
 
+def assumption_id(primitive_id: str) -> str:
+    """Stable ID of the modeled propagation edge granted by ``primitive_id`` (e.g. ``A-P7``)."""
+    return f"A-{primitive_id}"
+
+
 class _ResetlessProxy(SafetyProxy):
     """A chain resets the sandbox once; a primitive's own ``POST /admin/reset`` must then
     be a no-op so earlier hops' state survives. Every other request is unchanged."""
@@ -68,6 +73,7 @@ class HopResult(BaseModel):
     granted: list[str] = Field(default_factory=list)
     grant_basis: str = "observed"
     depends_on_modeled: bool = False
+    assumptions: list[str] = Field(default_factory=list)  # modeled-edge assumption IDs this hop relies on
     impact: FinancialImpact = Field(default_factory=FinancialImpact)
     proposed_by: str = "deterministic"            # who chose this hop: "llm" | "deterministic"
     hypothesis: str = ""                          # the planner's one-line reason for the hop
@@ -82,6 +88,9 @@ class ChainReport(BaseModel):
     modeled_impact: FinancialImpact = Field(default_factory=FinancialImpact)    # modeled-path hops
     boundaries_crossed: list[str] = Field(default_factory=list)
     affected: dict[str, list[str]] = Field(default_factory=dict)
+    # assumption ID -> {edge, rationale, grants, affects}: every modeled propagation edge that
+    # was actually used, and the hops whose reachability depends on it (FR-09 / AC-EV-02).
+    assumptions: dict[str, dict] = Field(default_factory=dict)
     planner: str = "deterministic"               # which planner drove hop selection
     notes: list[str] = Field(default_factory=list)
 
@@ -121,7 +130,9 @@ async def run_chain(
     chooser = get_chain_planner(planner, llm=llm)
     targets = _targets()
     caps = set(start_capabilities)
-    tainted: set[str] = set()                    # capabilities whose provenance includes a modeled grant
+    # capability -> assumption IDs in its provenance (empty set = observed all the way)
+    cap_assumptions: dict[str, set[str]] = {c: set() for c in caps}
+    assumption_meta: dict[str, dict] = {}
     remaining = {p.id: p for p in ecosystem.primitives if p.id in ATTACKS}
     hops: list[HopResult] = []
     obs_items, mod_items = [], []
@@ -141,7 +152,8 @@ async def run_chain(
             needed = [c for c in edge.requires if c not in start_capabilities]
             enablers = [h.playbook for h in hops
                         if h.status == VERIFIED and set(h.granted) & set(needed)]
-            depends_modeled = any(c in tainted for c in edge.requires)
+            hop_assumptions = set().union(*(cap_assumptions.get(c, set()) for c in edge.requires))
+            depends_modeled = bool(hop_assumptions)
             # code decides: the deterministic oracle verifies the hop.
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                          base_url="http://sandbox", timeout=10) as client:
@@ -154,15 +166,26 @@ async def run_chain(
                 invariants_violated=violated, requires=list(edge.requires),
                 enabled_by=sorted(enablers), granted=granted,
                 grant_basis=edge.grant_basis, depends_on_modeled=depends_modeled,
-                impact=impact, proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
+                assumptions=sorted(hop_assumptions), impact=impact, proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
                 order=step,
             ))
             bucket = mod_items if depends_modeled else obs_items
             bucket += prefixed(impact, edge.id)
+            for aid in hop_assumptions:
+                assumption_meta[aid]["affects"].append(edge.id)
             if confirmed:
+                provenance = set(hop_assumptions)
+                if edge.grant_basis == "modeled" and edge.grants:
+                    aid = assumption_id(edge.id)
+                    provenance.add(aid)
+                    assumption_meta.setdefault(aid, {"edge": edge.id, "rationale": edge.rationale,
+                                                     "grants": list(edge.grants), "affects": []})
+                for cap in edge.grants:
+                    # An observed basis wins: a capability already held without assumptions,
+                    # or newly granted without any, stays/becomes observed.
+                    if cap not in caps or (cap_assumptions.get(cap) and not provenance):
+                        cap_assumptions[cap] = set(provenance)
                 caps |= set(edge.grants)
-                if edge.grant_basis == "modeled" or depends_modeled:
-                    tainted |= set(edge.grants)
 
     for pid, edge in remaining.items():
         hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNREACHABLE,
@@ -197,6 +220,7 @@ async def run_chain(
         hops=hops, observed_impact=observed, modeled_impact=modeled,
         boundaries_crossed=sorted({h.boundary for h in hops if h.status == VERIFIED and h.boundary}),
         affected={k: sorted(v) for k, v in sorted(affected.items())},
+        assumptions={k: {**v, "affects": sorted(v["affects"])} for k, v in sorted(assumption_meta.items())},
         planner=chooser.name,
         notes=notes,
     )
@@ -205,36 +229,77 @@ async def run_chain(
 REALIZED = (ImpactKind.UNAUTHORIZED_TRANSFER.value, ImpactKind.FINANCIAL_LOSS.value)
 
 
-def _realized(rep: "ChainReport") -> int:
-    """Realized VND reachable in this chain: observed + modeled, over the money-moved kinds."""
-    return sum(rep.observed_impact.totals_vnd.get(k, 0) + rep.modeled_impact.totals_vnd.get(k, 0)
-               for k in REALIZED)
+def _verified_vnd(rep: "ChainReport") -> int:
+    """Verified exposure: realized VND on observed-path hops only (money-moved kinds)."""
+    return sum(rep.observed_impact.totals_vnd.get(k, 0) for k in REALIZED)
+
+
+def _conditional_vnd(rep: "ChainReport") -> int:
+    """Conditional exposure: realized VND on hops reached only through a modeled edge."""
+    return sum(rep.modeled_impact.totals_vnd.get(k, 0) for k in REALIZED)
 
 
 def _exposure(rep: "ChainReport") -> dict:
-    """Compact exposure vector for reporting a control's effect."""
+    """Compact exposure vector for reporting a control's effect. Verified (observed-path) and
+    conditional (modeled-path) figures are kept apart and never summed (FR-09)."""
     return {
         "verified_hops": len(rep.verified),
         "observed_vnd": {k: v for k, v in rep.observed_impact.totals_vnd.items() if v},
         "modeled_vnd": {k: v for k, v in rep.modeled_impact.totals_vnd.items() if v},
-        "realized_vnd": _realized(rep),
+        "verified_realized_vnd": _verified_vnd(rep),
+        "conditional_realized_vnd": _conditional_vnd(rep),
+        "assumptions": sorted(rep.assumptions),
     }
 
 
 class ControlStep(BaseModel):
     control: str
     effort: int
-    realized_removed_vnd: int                     # vs the step before it (cumulative greedy)
+    removed_vnd: int                              # vs the step before it, in this ranking's metric
     hops_blocked: list[str] = Field(default_factory=list)   # verified before this step, not after
+    assumptions: list[str] = Field(default_factory=list)    # conditional ranking: assumptions the removed exposure rests on
     residual: dict = Field(default_factory=dict)  # exposure with this control added to the set
 
 
 class ChainWhatIf(BaseModel):
     breach_id: str
     baseline: dict
-    greedy: list[ControlStep] = Field(default_factory=list)   # controls added best-per-effort first
+    # Verified Exposure Ranking (default): greedy over observed-path realized VND only.
+    verified_ranking: list[ControlStep] = Field(default_factory=list)
+    # Conditional Exposure Ranking: greedy over modeled-path realized VND, with assumption IDs.
+    conditional_ranking: list[ControlStep] = Field(default_factory=list)
+    assumptions: dict[str, dict] = Field(default_factory=dict)   # from the baseline chain
     residual_all: dict = Field(default_factory=dict)
     notes: list[str] = Field(default_factory=list)
+
+
+async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecosystem,
+                  metric, conditional: bool) -> list[ControlStep]:
+    """Greedy marginal-reduction-per-effort ordering for one exposure metric, recomputed
+    after every pick by re-executing the whole chain (so cascades count)."""
+    chosen: list[str] = []
+    prev = base
+    steps: list[ControlStep] = []
+    while metric(prev) > 0:
+        best = None
+        for c in (c for c in all_controls if c not in chosen):
+            rep = await chain(chosen + [c])
+            removed = metric(prev) - metric(rep)
+            key = (removed / max(1, eco.effort(c)), removed, len(prev.verified) - len(rep.verified))
+            if removed > 0 and (best is None or key > best[0]):
+                best = (key, c, rep, removed)
+        if best is None:
+            break
+        _, c, rep, removed = best
+        blocked = sorted(set(prev.verified) - set(rep.verified))
+        # The removed conditional exposure came from the hops this control stopped verifying.
+        used = sorted({a for h in prev.hops if h.playbook in blocked for a in h.assumptions}) \
+            if conditional else []
+        steps.append(ControlStep(control=c, effort=eco.effort(c), removed_vnd=removed,
+                                 hops_blocked=blocked, assumptions=used, residual=_exposure(rep)))
+        chosen.append(c)
+        prev = rep
+    return steps
 
 
 async def chain_what_if(
@@ -242,57 +307,46 @@ async def chain_what_if(
     ecosystem_path: str | Path,
     app=None,
 ) -> ChainWhatIf:
-    """Greedy remediation ordering on the CHAINED scenario: at each step enable the control
-    that removes the most realized VND per effort point (re-executing the whole chain, so a
-    control that blocks an early hop gets credit for the downstream hops that then become
-    unreachable — the cascade). Stop when no realized exposure remains, or no control helps."""
+    """Two greedy remediation orderings on the CHAINED scenario (FR-09):
+
+    * **Verified Exposure Ranking** (default): controls ordered by observed-path realized VND
+      removed per effort point.
+    * **Conditional Exposure Ranking**: the same over modeled-path realized VND, each step
+      naming the modeled-edge assumptions that exposure rests on.
+
+    Each candidate is measured by re-executing the whole chain, so a control that blocks an
+    early hop is credited for the downstream hops that become unreachable (the cascade).
+    Observed and modeled figures are never summed into one headline."""
     eco = load_ecosystem(ecosystem_path)
     profile = load_breach_profile(profile_path)
     caps = profile.granted_scopes
+    cache: dict[frozenset, ChainReport] = {}
 
     async def chain(controls):
-        return await run_chain(eco, caps, breach_id=profile.id, control_ids=controls, app=app)
+        key = frozenset(controls)
+        if key not in cache:
+            cache[key] = await run_chain(eco, caps, breach_id=profile.id, control_ids=controls, app=app)
+        return cache[key]
 
     base = await chain([])
     all_controls = list(eco.controls) or control_plane.active() or list(control_plane.CONTROLS)
-    chosen: list[str] = []
-    prev = base
-    greedy: list[ControlStep] = []
-
-    while True:
-        candidates = [c for c in all_controls if c not in chosen]
-        best = None
-        for c in candidates:
-            rep = await chain(chosen + [c])
-            removed = _realized(prev) - _realized(rep)
-            score = removed / max(1, eco.effort(c))
-            key = (score, removed, len(prev.verified) - len(rep.verified))
-            if removed > 0 and (best is None or key > best[0]):
-                best = (key, c, rep, removed)
-        if best is None:
-            break
-        _, c, rep, removed = best
-        blocked = sorted(set(prev.verified) - set(rep.verified))
-        greedy.append(ControlStep(control=c, effort=eco.effort(c),
-                                  realized_removed_vnd=removed, hops_blocked=blocked,
-                                  residual=_exposure(rep)))
-        chosen.append(c)
-        prev = rep
-        if _realized(rep) == 0:
-            break
-
+    verified = await _greedy(chain, base, all_controls, eco, _verified_vnd, conditional=False)
+    conditional = await _greedy(chain, base, all_controls, eco, _conditional_vnd, conditional=True)
     residual_all = await chain(all_controls)
     return ChainWhatIf(
-        breach_id=profile.id, baseline=_exposure(base), greedy=greedy,
-        residual_all=_exposure(residual_all),
+        breach_id=profile.id, baseline=_exposure(base),
+        verified_ranking=verified, conditional_ranking=conditional,
+        assumptions=base.assumptions, residual_all=_exposure(residual_all),
         notes=[
-            "Greedy order: at each step the control removing the most realized VND per effort "
-            "point, measured by re-executing the whole chain (so cascades count).",
-            "Realized VND = unauthorized_transfer + financial_loss, over observed AND modeled "
-            "paths; observed and modeled totals are also reported separately per step.",
+            "Verified Exposure Ranking (default): at each step the control removing the most "
+            "observed-path realized VND (unauthorized_transfer + financial_loss) per effort point.",
+            "Conditional Exposure Ranking: the same over hops reached only through a modeled "
+            "propagation edge; each step lists the assumption IDs that exposure depends on. "
+            "It holds only if those assumptions hold in the real ecosystem.",
+            "Observed and modeled figures are reported apart and never summed into one total.",
+            "Each step is re-measured by re-executing the whole chain from a reset state (so "
+            "cascades count); this is a greedy order within the tested model, not a global optimum.",
             "Effort points (S=1, M=2, L=3) come from the ecosystem model and never change a verdict.",
-            "Each control still fixes one seeded vulnerability; the cascade comes from capability "
-            "propagation, not from one control fixing several bugs.",
         ],
     )
 

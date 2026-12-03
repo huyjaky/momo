@@ -39,9 +39,12 @@ verified control ranking. The rationale and competitive research are in
   resets once, then runs primitives in capability order — a hop is reachable only when an
   earlier **verified** hop granted its scopes. Impact is attributed per hop, and any hop
   reached through a `modeled` propagation edge is reported separately from `observed` ones.
-- **Chained what-if** (`minired/chain.py::chain_what_if`): greedy remediation ordering by
-  realized VND removed per effort point, re-executing the whole chain so a control that
+- **Chained what-if** (`minired/chain.py::chain_what_if`): two greedy remediation orderings,
+  each by VND removed per effort point, re-executing the whole chain so a control that
   blocks an early hop is credited for the downstream hops that then become unreachable.
+  The **Verified Exposure Ranking** (default) counts observed-path hops only; the
+  **Conditional Exposure Ranking** counts hops reached through a modeled edge and names the
+  assumption IDs (`A-<primitive>`) it rests on. The two are never summed.
 - **LLM chain planner** (`minired/chain_planner.py`): an optional LLM proposes the chain's
   hop order (AI generates); the oracle still verifies each hop and capabilities are granted
   only on a verified hop (code decides). Falls back to the deterministic planner with no

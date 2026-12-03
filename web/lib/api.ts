@@ -191,6 +191,7 @@ export interface HopResult {
   granted: string[];
   grant_basis: string;
   depends_on_modeled: boolean;
+  assumptions: string[]; // modeled-edge assumption IDs this hop relies on
   impact: FinancialImpact;
   proposed_by: string; // "llm" | "deterministic"
   hypothesis: string;
@@ -207,27 +208,40 @@ export interface ChainReport {
   modeled_impact: FinancialImpact;
   boundaries_crossed: string[];
   affected: Record<string, string[]>;
+  assumptions: Record<string, Assumption>;
   planner: string;
   notes: string[];
+}
+
+export interface Assumption {
+  edge: string;
+  rationale: string;
+  grants: string[];
+  affects: string[];
 }
 
 export interface ControlStep {
   control: string;
   effort: number;
-  realized_removed_vnd: number;
+  removed_vnd: number;
   hops_blocked: string[];
+  assumptions: string[];
   residual: {
     verified_hops: number;
     observed_vnd: Record<string, number>;
     modeled_vnd: Record<string, number>;
-    realized_vnd: number;
+    verified_realized_vnd: number;
+    conditional_realized_vnd: number;
+    assumptions: string[];
   };
 }
 
 export interface ChainWhatIf {
   breach_id: string;
   baseline: ControlStep["residual"];
-  greedy: ControlStep[];
+  verified_ranking: ControlStep[];
+  conditional_ranking: ControlStep[];
+  assumptions: Record<string, Assumption>;
   residual_all: ControlStep["residual"];
   notes: string[];
 }

@@ -123,24 +123,36 @@ def chain_whatif(
     ecosystem: str = typer.Option(_ECO, help="Ecosystem trust model YAML."),
     root: str = ".",
 ):
-    """Greedy remediation ordering on the chained scenario (cascade- and effort-aware)."""
+    """Verified and conditional remediation rankings on the chained scenario (cascade- and effort-aware)."""
     import asyncio
 
     from .chain import chain_what_if
     from .financial import fmt_vnd
 
     rep = asyncio.run(chain_what_if(Path(root) / profile, Path(root) / ecosystem))
+    b = rep.baseline
     typer.echo(f"Breach: {rep.breach_id}")
-    typer.echo(f"Baseline: {rep.baseline['verified_hops']} verified hops | "
-               f"realized {fmt_vnd(rep.baseline['realized_vnd'])}")
-    typer.echo("Greedy remediation order (most realized VND removed per effort point, chain re-run):")
-    cum = 0
-    for i, s in enumerate(rep.greedy, 1):
-        cum += s.effort
-        typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
-                   f"removes {fmt_vnd(s.realized_removed_vnd)}  blocks: {', '.join(s.hops_blocked) or '-'}")
-    typer.echo(f"Residual with all controls: realized {fmt_vnd(rep.residual_all['realized_vnd'])}, "
-               f"{rep.residual_all['verified_hops']} verified hops")
+    typer.echo(f"Baseline: {b['verified_hops']} verified hops | verified (observed-path) realized "
+               f"{fmt_vnd(b['verified_realized_vnd'])} | conditional (modeled-path) realized "
+               f"{fmt_vnd(b['conditional_realized_vnd'])}  [never summed]")
+    for title, steps in (("Verified Exposure Ranking (default, observed paths only):", rep.verified_ranking),
+                         ("Conditional Exposure Ranking (modeled paths; holds only if the assumptions hold):",
+                          rep.conditional_ranking)):
+        typer.echo(title)
+        if not steps:
+            typer.echo("  (no control reduces this exposure)")
+        cum = 0
+        for i, s in enumerate(steps, 1):
+            cum += s.effort
+            extra = f"  assumes: {', '.join(s.assumptions)}" if s.assumptions else ""
+            typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
+                       f"removes {fmt_vnd(s.removed_vnd)}  blocks: {', '.join(s.hops_blocked) or '-'}{extra}")
+    for aid, a in rep.assumptions.items():
+        typer.echo(f"  {aid}: {a['rationale']} (affects {', '.join(a['affects'])})")
+    r = rep.residual_all
+    typer.echo(f"Residual with all controls: verified {fmt_vnd(r['verified_realized_vnd'])}, "
+               f"conditional {fmt_vnd(r['conditional_realized_vnd'])}, {r['verified_hops']} verified hops "
+               "(within the tested model and scope)")
 
     out = Path(root) / "artifacts" / "chain"
     out.mkdir(parents=True, exist_ok=True)

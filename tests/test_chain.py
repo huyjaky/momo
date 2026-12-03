@@ -79,12 +79,64 @@ async def test_blocking_p7_cascades_through_the_modeled_chain():
 async def test_chain_what_if_is_cascade_and_effort_aware():
     rep = await chain_what_if(JUNIOR, ECO)
     assert rep.baseline["verified_hops"] == 9
-    controls = [s.control for s in rep.greedy]
+    controls = [s.control for s in rep.conditional_ranking]
     assert "deeplink_tenant_check" in controls, "the cascade control must be chosen"
-    cascade = next(s for s in rep.greedy if s.control == "deeplink_tenant_check")
+    cascade = next(s for s in rep.conditional_ranking if s.control == "deeplink_tenant_check")
     assert len(cascade.hops_blocked) >= 4, "blocking P7 should block several downstream hops"
-    assert rep.residual_all["realized_vnd"] == 0
+    assert "A-P7" in cascade.assumptions, "conditional exposure names the assumption it rests on"
+    assert rep.residual_all["verified_realized_vnd"] == 0
+    assert rep.residual_all["conditional_realized_vnd"] == 0
     assert control_plane.active() == []
+
+
+@pytest.mark.asyncio
+async def test_modeled_dependency_not_counted_in_verified_ranking():
+    """AC-EV-01: exposure reached only through a modeled edge never enters the Verified ranking."""
+    rep = await chain_what_if(JUNIOR, ECO)
+    base = rep.baseline
+    # Baseline: observed-path P6 loss is verified; P1/P3/... money via the modeled P7 edge is not.
+    assert base["verified_realized_vnd"] == 999_999
+    assert base["conditional_realized_vnd"] == 749_999
+    assert "realized_vnd" not in base, "observed and modeled are never summed into one headline"
+    verified = [s.control for s in rep.verified_ranking]
+    assert verified == ["server_side_price"], verified
+    assert "deeplink_tenant_check" not in verified, "a control that only removes modeled exposure"
+    assert all(s.assumptions == [] for s in rep.verified_ranking)
+    assert sum(s.removed_vnd for s in rep.verified_ranking) == base["verified_realized_vnd"]
+    assert sum(s.removed_vnd for s in rep.conditional_ranking) == base["conditional_realized_vnd"]
+
+
+@pytest.mark.asyncio
+async def test_assumptions_trace_to_affected_paths():
+    """AC-EV-02: each assumption lists the hops it affects; baseline and post-control runs
+    classify the same way."""
+    base = await run_chain_from_profile(JUNIOR, ECO)
+    assert set(base.assumptions) == {"A-P4", "A-P7", "A-P8"}
+    for h in base.hops:
+        assert h.depends_on_modeled == bool(h.assumptions)
+        for aid in h.assumptions:
+            assert h.playbook in base.assumptions[aid]["affects"]
+    assert base.assumptions["A-P7"]["affects"] == ["P1", "P3", "P4", "P5", "P9"]
+    hops = {h.playbook: h for h in base.hops}
+    assert hops["P3"].assumptions == ["A-P4", "A-P7"], "assumptions compose along the path"
+    assert hops["P6"].assumptions == [] and hops["P7"].assumptions == []
+    after = await run_chain_from_profile(JUNIOR, ECO, control_ids=["server_side_price"])
+    for h in after.hops:
+        if h.status == VERIFIED:
+            assert h.assumptions == hops[h.playbook].assumptions, "same classification after a control"
+
+
+def test_cli_chain_whatif_prints_both_rankings(tmp_path):
+    from typer.testing import CliRunner
+
+    from minired.cli import app as cli_app
+
+    (tmp_path / "config").symlink_to(ROOT / "config")   # artifacts land in tmp_path, not the repo
+    res = CliRunner().invoke(cli_app, ["chain-whatif", "config/breach_profiles/junior_miniapp_dev.example.yaml",
+                                       "--root", str(tmp_path)])
+    assert res.exit_code == 0, res.output
+    assert "Verified Exposure Ranking" in res.output and "Conditional Exposure Ranking" in res.output
+    assert "never summed" in res.output and "A-P7" in res.output
 
 
 class _PivotFirstLLM:

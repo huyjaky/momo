@@ -11,6 +11,7 @@ import {
   type ChainProfile,
   type ChainReport,
   type ChainWhatIf,
+  type ControlStep,
   type HopResult,
   type HopStatus,
 } from "@/lib/api";
@@ -153,7 +154,10 @@ function SummaryCell({
   );
 }
 
-function CascadeTable({ w }: { w: ChainWhatIf }) {
+function CascadeTable({ steps, conditional }: { steps: ControlStep[]; conditional: boolean }) {
+  if (steps.length === 0) {
+    return <p className="px-4 py-3 text-[12.5px] text-fg-dim">No control reduces this exposure.</p>;
+  }
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-left text-[13px]">
@@ -162,13 +166,14 @@ function CascadeTable({ w }: { w: ChainWhatIf }) {
             <th className="px-3 py-2 font-medium">Step</th>
             <th className="px-3 py-2 font-medium">Control</th>
             <th className="px-3 py-2 text-right font-medium">Effort</th>
-            <th className="px-3 py-2 text-right font-medium">Realized removed</th>
+            <th className="px-3 py-2 text-right font-medium">Removed</th>
             <th className="px-3 py-2 font-medium">Hops knocked out</th>
+            {conditional ? <th className="px-3 py-2 font-medium">Assumes</th> : null}
           </tr>
         </thead>
         <tbody>
-          {w.greedy.map((s, i) => {
-            const cum = w.greedy.slice(0, i + 1).reduce((a, c) => a + c.effort, 0);
+          {steps.map((s, i) => {
+            const cum = steps.slice(0, i + 1).reduce((a, c) => a + c.effort, 0);
             return (
               <tr key={s.control} className="border-b border-line/60 align-top">
                 <td className="px-3 py-3 tnum text-fg-dim">{i + 1}</td>
@@ -176,8 +181,8 @@ function CascadeTable({ w }: { w: ChainWhatIf }) {
                 <td className="px-3 py-3 text-right tnum text-fg-muted">
                   {s.effort} <span className="text-fg-dim">(Σ{cum})</span>
                 </td>
-                <td className="px-3 py-3 text-right tnum font-semibold text-sig-green">
-                  {fmtVnd(s.realized_removed_vnd)}
+                <td className={`px-3 py-3 text-right tnum font-semibold ${conditional ? "text-sig-amber" : "text-sig-green"}`}>
+                  {fmtVnd(s.removed_vnd)}
                 </td>
                 <td className="px-3 py-3">
                   <div className="flex flex-wrap gap-1">
@@ -192,6 +197,9 @@ function CascadeTable({ w }: { w: ChainWhatIf }) {
                     )}
                   </div>
                 </td>
+                {conditional ? (
+                  <td className="px-3 py-3 font-mono text-[11.5px] text-fg-muted">{s.assumptions.join(", ") || "—"}</td>
+                ) : null}
               </tr>
             );
           })}
@@ -341,10 +349,16 @@ export default function ChainPage() {
                 tone="text-fg"
               />
               <SummaryCell
-                value={fmtVnd(observedRealized + modeledRealized)}
-                label="realized money reachable"
-                sub={`observed ${fmtVnd(observedRealized)} · modeled ${fmtVnd(modeledRealized)}`}
+                value={fmtVnd(observedRealized)}
+                label="verified money reachable"
+                sub="observed paths only"
                 tone="text-sig-amber"
+              />
+              <SummaryCell
+                value={fmtVnd(modeledRealized)}
+                label="conditional money reachable"
+                sub={`modeled paths · ${Object.keys(report.assumptions ?? {}).length} assumption(s) · not added to verified`}
+                tone="text-fg-muted"
               />
             </section>
 
@@ -408,25 +422,46 @@ export default function ChainPage() {
                   <div className="flex flex-wrap items-stretch divide-y divide-line border-b border-line sm:divide-x sm:divide-y-0">
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-sig-amber">
-                        {fmtVnd(whatif.baseline.realized_vnd)}
+                        {fmtVnd(whatif.baseline.verified_realized_vnd)}
                       </div>
-                      <div className="mt-1 text-[12px] text-fg-dim">baseline realized exposure</div>
+                      <div className="mt-1 text-[12px] text-fg-dim">baseline verified exposure (observed paths)</div>
+                    </div>
+                    <div className="px-5 py-4">
+                      <div className="tnum text-2xl font-semibold text-fg-muted">
+                        {fmtVnd(whatif.baseline.conditional_realized_vnd)}
+                      </div>
+                      <div className="mt-1 text-[12px] text-fg-dim">baseline conditional exposure (modeled paths)</div>
                     </div>
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-sig-green">
-                        {fmtVnd(whatif.residual_all.realized_vnd)}
+                        {fmtVnd(whatif.residual_all.verified_realized_vnd)} / {fmtVnd(whatif.residual_all.conditional_realized_vnd)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">
-                        residual · {whatif.greedy.length} control{whatif.greedy.length === 1 ? "" : "s"}, effort{" "}
-                        {whatif.greedy.reduce((s, c) => s + c.effort, 0)}
+                        residual verified / conditional, all controls · within the tested model and scope
                       </div>
                     </div>
                   </div>
-                  <CascadeTable w={whatif} />
+                  <h3 className="px-4 pt-3 text-[12px] font-semibold uppercase tracking-wide text-fg-dim">
+                    Verified Exposure Ranking (default)
+                  </h3>
+                  <CascadeTable steps={whatif.verified_ranking} conditional={false} />
+                  <h3 className="px-4 pt-3 text-[12px] font-semibold uppercase tracking-wide text-fg-dim">
+                    Conditional Exposure Ranking · holds only if the listed assumptions hold
+                  </h3>
+                  <CascadeTable steps={whatif.conditional_ranking} conditional />
+                  {Object.keys(whatif.assumptions).length > 0 ? (
+                    <ul className="px-4 pt-2 text-[12px] leading-relaxed text-fg-dim">
+                      {Object.entries(whatif.assumptions).map(([id, a]) => (
+                        <li key={id}>
+                          <span className="font-mono text-fg-muted">{id}</span> {a.rationale} (affects {a.affects.join(", ")})
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                   <p className="px-4 py-3 text-[12px] leading-relaxed text-fg-dim">
-                    Greedy order: at each step the control removing the most realized VND per effort point, measured by
-                    re-executing the whole chain — so a control that blocks an early hop is credited for the downstream
-                    hops that then become unreachable.
+                    Greedy order per ranking: at each step the control removing the most VND of that kind per effort
+                    point, measured by re-executing the whole chain — so a control that blocks an early hop is credited
+                    for the downstream hops that then become unreachable. Observed and modeled figures are never summed.
                   </p>
                 </div>
               ) : (
