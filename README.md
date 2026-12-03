@@ -54,10 +54,16 @@ verified control ranking. The rationale and competitive research are in
   listed as `reclassified` and is not credited as removed; a control whose re-run loses
   evidence on any hop is `unmeasured`, never credited. Money counts only for invariants the
   oracle confirmed, and a crashed check or impact extractor is an evidence gap even beside a
-  positive verdict. The hop budget is cooperative: async work is cancelled at the deadline,
+  positive verdict, and a money delta needs the same extractor to read both snapshots.
+  Observed-path hops run first, before any modeled grant is released, so their verdicts and
+  money never rest on state changed by a modeled-path hop (a hop runs once, so conditional
+  exposure that would arise only on modeled-path state is not measured). Evidence is scoped
+  per class: an observed-path gap makes both figures incomplete, a modeled-path gap only the
+  conditional one. The hop budget is cooperative: async work is cancelled at the deadline,
   and synchronous work that overruns it is discarded as `unverified`. Chain runs share the
-  sandbox state and control plane, so `run_chain` serializes them (one run at a time per
-  event loop). Blocked, unreachable and a zero residual hold "within the tested model,
+  sandbox state and control plane, so `run_chain` holds one process-wide lock: within a
+  process, runs on any thread or event loop never interleave (other sandbox users such as
+  `whatif.py` are serialized only by the dashboard's lock). Blocked, unreachable and a zero residual hold "within the tested model,
   scope and budget" only.
   API change: the what-if's `greedy`, `realized_vnd` and `realized_removed_vnd` fields are
   replaced by `verified_ranking` / `conditional_ranking`, `verified_realized_vnd` /

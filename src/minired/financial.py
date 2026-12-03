@@ -45,14 +45,38 @@ def items_in(invariant_ids: Iterable[str], state: dict,
     return out
 
 
+def _merge(out: dict[tuple[str, str], ImpactItem], items: Iterable[ImpactItem]) -> None:
+    for item in items:
+        key = (item.kind.value, item.asset_key)
+        prev = out.get(key)
+        if prev is None or item.amount_vnd > prev.amount_vnd:
+            out[key] = item
+
+
 def extract_impact(invariant_ids: Iterable[str], before: dict, after: dict,
                    errors: set[str] | None = None) -> FinancialImpact:
     """The impact this run caused: items in ``after`` minus what ``before`` already held.
-    Invariants whose extractor crashed are added to ``errors`` when given."""
-    ids = list(invariant_ids)
-    prior = items_in(ids, before, errors)
+
+    A delta is only supported when the SAME extractor read both snapshots: an extractor that
+    crashes on either one contributes nothing (a failed ``before`` read must not turn an
+    unchanged asset into new money), and its invariant id is added to ``errors`` when given.
+    Items from healthy extractors are kept."""
+    prior: dict[tuple[str, str], ImpactItem] = {}
+    current: dict[tuple[str, str], ImpactItem] = {}
+    for inv in dict.fromkeys(invariant_ids):  # de-dup ids, keep order
+        for fn in IMPACTS.get(inv, []):
+            try:
+                seen_before = list(fn(inv, before or {}))
+                seen_after = list(fn(inv, after or {}))
+            except Exception as exc:  # unmeasured, never credited
+                log.warning("impact extractor for %s crashed: %r", inv, exc)
+                if errors is not None:
+                    errors.add(inv)
+                continue
+            _merge(prior, seen_before)
+            _merge(current, seen_after)
     added: list[ImpactItem] = []
-    for key, item in items_in(ids, after, errors).items():
+    for key, item in current.items():
         old = prior.get(key)
         if old is None:
             added.append(item)

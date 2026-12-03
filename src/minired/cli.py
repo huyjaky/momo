@@ -107,19 +107,19 @@ def chain(
         gr = f"  grants {', '.join(h.granted)}" if h.granted else ""
         why = f"  ({h.reason})" if h.reason else ""
         typer.echo(f"  [{h.status:11}] {h.playbook} {h.boundary}{by}{gr}{flag}{why}")
-    if rep.evidence == "complete":
-        typer.echo(f"observed-path impact: {money(rep.observed_impact.totals_vnd)}")
-        typer.echo(f"modeled-path impact:  {money(rep.modeled_impact.totals_vnd)}  (assumed propagation)")
-    else:
-        # AC-EV-03: missing evidence is "unverified", never "none" or a complete total.
-        gap = f"unverified: no evidence for {', '.join(rep.missing_evidence)}"
+    # AC-EV-03: missing evidence is "unverified", never "none" or a complete total. Each line
+    # follows its own class's evidence (an observed-path gap also leaves the modeled line open).
+    gap = f"unverified: no evidence for {', '.join(rep.missing_evidence)}"
 
-        def measured(totals: dict) -> str:
-            got = ", ".join(f"{k}={fmt_vnd(v)}" for k, v in totals.items() if v)
-            return f"measured subtotal {got} ({gap})" if got else f"no money measured ({gap})"
+    def shown(totals: dict, evidence: str) -> str:
+        if evidence == "complete":
+            return money(totals)
+        got = ", ".join(f"{k}={fmt_vnd(v)}" for k, v in totals.items() if v)
+        return f"measured subtotal {got} ({gap})" if got else f"no money measured ({gap})"
 
-        typer.echo(f"observed-path impact: {measured(rep.observed_impact.totals_vnd)}")
-        typer.echo(f"modeled-path impact:  {measured(rep.modeled_impact.totals_vnd)}  (assumed propagation)")
+    typer.echo(f"observed-path impact: {shown(rep.observed_impact.totals_vnd, rep.exposure['verified_evidence'])}")
+    typer.echo(f"modeled-path impact:  {shown(rep.modeled_impact.totals_vnd, rep.exposure['conditional_evidence'])}"
+               "  (assumed propagation)")
     typer.echo(f"blocked / unreachable hold {SCOPE_CAVEAT} only")
     for cat, names in rep.affected.items():
         typer.echo(f"affected {cat}: {', '.join(names)}")

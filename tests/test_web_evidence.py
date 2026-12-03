@@ -82,3 +82,15 @@ def test_r2_f6_run_assumptions_render_per_run(tmp_path):
     res = _run({"step": {"fn": "fmtRunAssumptions", "args": [step]},
                 "every": {"fn": "fmtRunAssumptions", "args": [every]}}, tmp_path)
     assert res["step"] == ["A-X → H2"] and res["every"] == ["A-Y → H3"]
+
+
+def test_r3_f3_panels_follow_their_own_class_evidence(tmp_path):
+    # Only a modeled-path hop lacks evidence: the observed panel and cell stay complete.
+    rep = _report(_exposure(evidence="unverified", verified_evidence="complete",
+                            conditional_evidence="unverified", unverified_hops=["M1"],
+                            verified_realized_vnd=123, conditional_realized_vnd=None,
+                            verified_measured_vnd=123, conditional_measured_vnd=0),
+                  {"financial_loss": 123}, {})
+    v = _run({"v": {"fn": "chainEvidenceView", "args": [rep]}}, tmp_path)["v"]
+    assert v["observed"] == {"note": None, "emptyText": None} and v["verifiedCell"].startswith("123")
+    assert "unverified" in v["modeled"]["emptyText"] and v["conditionalCell"] == "unverified"

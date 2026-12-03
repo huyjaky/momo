@@ -98,8 +98,8 @@ export function chainEvidenceView(
 } {
   const e = report.exposure;
   const missing = missingEvidence(e);
-  const panel = (totals: Record<string, number>): ImpactPanelView => {
-    if (e.evidence === "complete") return { note: null, emptyText: null };
+  const panel = (totals: Record<string, number>, evidence: string): ImpactPanelView => {
+    if (evidence === "complete") return { note: null, emptyText: null };
     const gap = `no evidence for ${missing.join(", ")}`;
     return Object.values(totals).some((v) => v > 0)
       ? { note: `measured subtotal · lower bound · ${gap}`, emptyText: null }
@@ -109,8 +109,8 @@ export function chainEvidenceView(
     missing,
     verifiedCell: fmtExposure(e.verified_realized_vnd, e.verified_measured_vnd),
     conditionalCell: fmtExposure(e.conditional_realized_vnd, e.conditional_measured_vnd),
-    observed: panel(report.observed_impact.totals_vnd),
-    modeled: panel(report.modeled_impact.totals_vnd),
+    observed: panel(report.observed_impact.totals_vnd, e.verified_evidence ?? e.evidence),
+    modeled: panel(report.modeled_impact.totals_vnd, e.conditional_evidence ?? e.evidence),
   };
 }
 
@@ -284,7 +284,9 @@ export interface Assumption {
 
 /** Exposure of one chain run. Realized totals are null when evidence is incomplete. */
 export interface Exposure {
-  evidence: "complete" | "unverified";
+  evidence: "complete" | "unverified"; // any hop lacks evidence
+  verified_evidence?: "complete" | "unverified"; // an observed-path hop lacks evidence
+  conditional_evidence?: "complete" | "unverified"; // any hop (modeled paths build on observed state)
   unverified_hops: string[];
   evidence_gap_hops: string[];
   verified_hops: number;

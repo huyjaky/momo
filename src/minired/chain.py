@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import threading
 import time
 import uuid
-import weakref
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -63,19 +64,31 @@ SCOPE_CAVEAT = "within the tested model, scope and budget"
 # budget is then rejected as insufficient evidence (UNVERIFIED), never kept as a verdict.
 HOP_BUDGET_S = 10.0
 
-# Runs share process-global sandbox state (STATE) and the control plane: reset, controls,
-# execution and rollback of one chain run must not interleave with another. One lock per
-# event loop serializes them (asyncio locks are bound to a loop; the CLI and tests use many).
-_SANDBOX_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = \
-    weakref.WeakKeyDictionary()
+# Runs share process-global sandbox state (STATE) and the control plane. GUARANTEE: within one
+# Python process, the sandbox part of every run_chain call (reset, controls, execution,
+# rollback) holds this one lock, whatever thread or event loop it runs on, so chain runs never
+# interleave and each sees exactly its own controls. Not covered: separate processes (each has
+# its own sandbox), and other code that touches the sandbox without run_chain (whatif.py,
+# campaigns), which the dashboard serializes with its own _RUN_LOCK.
+_SANDBOX_LOCK = threading.Lock()
 
 
-def _sandbox_lock() -> asyncio.Lock:
-    loop = asyncio.get_running_loop()
-    lock = _SANDBOX_LOCKS.get(loop)
-    if lock is None:
-        lock = _SANDBOX_LOCKS[loop] = asyncio.Lock()
-    return lock
+@asynccontextmanager
+async def _sandbox_lock():
+    """Hold the process-wide sandbox lock without blocking the event loop while waiting."""
+    if not _SANDBOX_LOCK.acquire(blocking=False):
+        waiting = asyncio.get_running_loop().run_in_executor(None, _SANDBOX_LOCK.acquire)
+        try:
+            await asyncio.shield(waiting)
+        except asyncio.CancelledError:
+            # The acquiring thread cannot be stopped: release the lock as soon as it gets it.
+            waiting.add_done_callback(lambda f: _SANDBOX_LOCK.release()
+                                      if not f.cancelled() and f.exception() is None else None)
+            raise
+    try:
+        yield
+    finally:
+        _SANDBOX_LOCK.release()
 
 
 def assumption_id(primitive_id: str) -> str:
@@ -210,6 +223,12 @@ async def run_chain(
     hops: list[HopResult] = []
     obs_items, mod_items = [], []
     step = 0
+    # Two phases (AC-EV-02/03, R3-F4): every hop reachable through observed grants runs first,
+    # while modeled grants are withheld here (capability -> provenance). Observed-path verdicts
+    # and money therefore never rest on sandbox state changed by a modeled-path hop. Phase 2
+    # then releases the modeled grants; everything it runs is modeled-path (conditional).
+    held: dict[str, set[str]] = {}
+    observed_phase = True
 
     async with _sandbox_lock():  # reset, controls, execution and rollback: one run at a time
         with control_plane.applied(list(control_ids) if control_ids is not None else control_plane.active()):
@@ -217,6 +236,15 @@ async def run_chain(
             while True:
                 frontier = [p for p in remaining.values() if set(p.requires) <= caps and p.id in ATTACKS]
                 if not frontier:
+                    if held:
+                        # Observed phase done: release the withheld modeled grants (phase 2).
+                        for cap, prov in held.items():
+                            if cap not in caps:
+                                caps.add(cap)
+                                cap_assumptions[cap] = prov
+                        held = {}
+                        observed_phase = False
+                        continue
                     break
                 # AI generates: the planner picks ONE hop from the reachable frontier (and why).
                 choice = chooser.choose(frontier, caps, targets,
@@ -290,35 +318,60 @@ async def run_chain(
                         assumption_meta.setdefault(aid, {"edge": edge.id, "rationale": edge.rationale,
                                                          "grants": list(edge.grants), "affects": []})
                     for cap in edge.grants:
+                        if observed_phase and provenance:
+                            # Withheld until every observed-path hop has run (see `held`).
+                            if cap not in caps:
+                                held.setdefault(cap, set(provenance))
+                            continue
                         # An observed basis wins: a capability already held without assumptions,
                         # or newly granted without any, stays/becomes observed.
                         if cap not in caps or (cap_assumptions.get(cap) and not provenance):
                             cap_assumptions[cap] = set(provenance)
-                    caps |= set(edge.grants)
+                        caps.add(cap)
 
     # Insufficient evidence propagates: a hop with no executable primitive, or one that needs a
     # capability only an unverified hop would grant, is UNVERIFIED rather than unreachable.
-    pending = {c for h in hops if h.status == UNVERIFIED for c in ecosystem.by_id(h.playbook).grants} - caps
+    # pending capability -> the assumptions it would carry: an unverified hop's known
+    # prerequisites, plus its own edge if that grant is modeled (R3-F5). Several sources: keep
+    # only the assumptions common to all (like "observed wins" for held capabilities).
+    pending: dict[str, set[str]] = {}
+
+    def _pend(h_id: str, prereqs: set[str]) -> None:
+        e = ecosystem.by_id(h_id)
+        prov = set(prereqs)
+        if e.grant_basis == "modeled" and e.grants:
+            aid = assumption_id(e.id)
+            prov.add(aid)
+            assumption_meta.setdefault(aid, {"edge": e.id, "rationale": e.rationale,
+                                             "grants": list(e.grants), "affects": []})
+        for c in e.grants:
+            if c not in caps:
+                pending[c] = pending[c] & prov if c in pending else set(prov)
+
+    for h in [h for h in hops if h.status == UNVERIFIED]:
+        _pend(h.playbook, set(h.assumptions))
     changed = True
     while changed:
         changed = False
         for pid, edge in list(remaining.items()):
             reqs = set(edge.requires)
-            if not reqs <= caps | pending:
+            if not reqs <= caps | set(pending):
                 continue
             via = sorted(h.playbook for h in hops if h.status == UNVERIFIED
                          and set(ecosystem.by_id(h.playbook).grants) & (reqs - caps))
             reason = (f"depends on unverified hop(s) {', '.join(via)}" if reqs - caps
                       else "no executable primitive for this hop")
-            # Keep the modeled prerequisites already known from held capabilities.
-            known = set().union(*(cap_assumptions.get(c, set()) for c in reqs & caps))
+            # Keep the known modeled prerequisites: from held capabilities, and through the
+            # pending capabilities of the unverified hops this one depends on.
+            known = set().union(*(cap_assumptions.get(c, set()) if c in caps else pending.get(c, set())
+                                  for c in reqs))
             for aid in known:
                 assumption_meta[aid]["affects"].append(pid)
             hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNVERIFIED,
                                   requires=list(edge.requires), grant_basis=edge.grant_basis,
                                   depends_on_modeled=bool(known), assumptions=sorted(known),
                                   reason=reason))
-            pending |= set(edge.grants) - caps
+            _pend(pid, known)
             del remaining[pid]
             changed = True
     for pid, edge in remaining.items():
@@ -340,6 +393,10 @@ async def run_chain(
         "A hop is verified by the deterministic Policy Oracle; only a verified hop propagates "
         "its capabilities to later hops.",
         "Impact kinds are reported separately and never summed into one loss figure.",
+        "Observed-path hops run first, before any modeled grant is released, so their verdicts "
+        "and money never rest on state changed by a modeled-path hop. A hop is run once: one "
+        "that would only succeed on modeled-path state is not re-tested there, so conditional "
+        "exposure arising only that way is not measured.",
         "Only oracle-verified hops contribute money. Blocked or unreachable means "
         f"{SCOPE_CAVEAT} only, not that the path is impossible.",
     ]
@@ -386,6 +443,16 @@ def _conditional_vnd(rep: "ChainReport") -> int:
     return sum(rep.modeled_impact.totals_vnd.get(k, 0) for k in REALIZED)
 
 
+def _class_evidence(rep: "ChainReport", cls: str) -> str:
+    """Evidence for one exposure class (R3-F3). The verified figure is incomplete only when an
+    observed-path hop lacks evidence. The conditional figure is incomplete when ANY hop does:
+    modeled-path hops run on the state and grants the observed hops produced."""
+    missing = [h for h in rep.hops if h.status == UNVERIFIED or h.evidence_gaps]
+    if cls == "verified":
+        missing = [h for h in missing if not h.depends_on_modeled]
+    return "unverified" if missing else "complete"
+
+
 def _exposure(rep: "ChainReport") -> dict:
     """Compact exposure vector for reporting a control's effect. Verified (observed-path) and
     conditional (modeled-path) figures are kept apart and never summed (FR-09).
@@ -394,18 +461,21 @@ def _exposure(rep: "ChainReport") -> dict:
     ``*_realized_vnd`` totals are ``None`` (unknown, never zero) and only the ``*_measured_vnd``
     subtotals (and the per-kind ``observed_vnd`` / ``modeled_vnd``) carry numbers: what the
     oracle did verify, a lower bound. ``assumptions`` maps every assumption ID this run used to
-    its edge, rationale and the paths it affects in THIS run (AC-EV-02)."""
-    complete = rep.evidence == "complete"
+    its edge, rationale and the paths it affects in THIS run (AC-EV-02). Completeness is
+    per class: ``verified_evidence`` / ``conditional_evidence`` (see _class_evidence)."""
+    v_ev, c_ev = _class_evidence(rep, "verified"), _class_evidence(rep, "conditional")
     verified, conditional = _verified_vnd(rep), _conditional_vnd(rep)
     return {
         "evidence": rep.evidence,
+        "verified_evidence": v_ev,
+        "conditional_evidence": c_ev,
         "unverified_hops": list(rep.unverified_hops),
         "evidence_gap_hops": sorted(h.playbook for h in rep.hops if h.evidence_gaps),
         "verified_hops": len(rep.verified),
         "observed_vnd": {k: v for k, v in rep.observed_impact.totals_vnd.items() if v},
         "modeled_vnd": {k: v for k, v in rep.modeled_impact.totals_vnd.items() if v},
-        "verified_realized_vnd": verified if complete else None,
-        "conditional_realized_vnd": conditional if complete else None,
+        "verified_realized_vnd": verified if v_ev == "complete" else None,
+        "conditional_realized_vnd": conditional if c_ev == "complete" else None,
         "verified_measured_vnd": verified,
         "conditional_measured_vnd": conditional,
         "assumptions": {k: {**v, "affects": list(v.get("affects", []))} for k, v in rep.assumptions.items()},
@@ -465,16 +535,19 @@ class ChainWhatIf(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
-def _degraded(prev: "ChainReport", rep: "ChainReport") -> list[str]:
-    """Hops whose evidence got worse from ``prev`` to ``rep``: newly UNVERIFIED, or with gaps
-    they did not have. Their disappearance is lost evidence, not mitigation."""
+def _degraded(prev: "ChainReport", rep: "ChainReport", cls: str) -> list[str]:
+    """Hops whose evidence got worse from ``prev`` to ``rep`` (newly UNVERIFIED, or with gaps
+    they did not have) and that can affect the ``cls`` ranking: their disappearance is lost
+    evidence, not mitigation. For "verified" only observed-path hops count (in either run);
+    for "conditional" every hop counts, as modeled paths build on observed state (R3-F3)."""
     p = {h.playbook: h for h in prev.hops}
     out = []
     for h in rep.hops:
         ph = p.get(h.playbook)
-        if h.status == UNVERIFIED and (ph is None or ph.status != UNVERIFIED):
-            out.append(h.playbook)
-        elif set(h.evidence_gaps) - set(ph.evidence_gaps if ph else []):
+        worse = (h.status == UNVERIFIED and (ph is None or ph.status != UNVERIFIED)) \
+            or bool(set(h.evidence_gaps) - set(ph.evidence_gaps if ph else []))
+        observed = not h.depends_on_modeled or (ph is not None and not ph.depends_on_modeled)
+        if worse and (cls == "conditional" or observed):
             out.append(h.playbook)
     return sorted(out)
 
@@ -488,13 +561,13 @@ async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecos
     chosen: list[str] = []
     prev = base
     steps: list[ControlStep] = []
-    complete = base.evidence == "complete"
+    complete = _class_evidence(base, cls) == "complete"
     unmeasured: set[str] = set()
     while metric(prev) > 0:
         best = None
         for c in (c for c in all_controls if c not in chosen):
             rep = await chain(chosen + [c])
-            if _degraded(prev, rep):
+            if _degraded(prev, rep, cls):
                 unmeasured.add(c)  # exposure that vanished for lack of evidence is not credited
                 complete = False
                 continue
@@ -511,7 +584,7 @@ async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecos
         # The removed conditional exposure rests on the assumptions of the hops it came from.
         used = sorted({a for pid in credited for a in by_id[pid].assumptions}) \
             if cls == "conditional" else []
-        step_ok = prev.evidence == "complete" and rep.evidence == "complete"
+        step_ok = _class_evidence(prev, cls) == "complete" and _class_evidence(rep, cls) == "complete"
         complete = complete and step_ok
         steps.append(ControlStep(control=c, effort=eco.effort(c), removed_vnd=removed,
                                  evidence="complete" if step_ok else "incomplete",
