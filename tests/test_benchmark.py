@@ -274,4 +274,3 @@ async def test_f7_a_plugin_cannot_change_shared_budget_or_evaluator_inputs():
         for r in arm["results"]:
             assert sum(effort[c] for c in r["selected_controls"]) <= r["budget_cap"]
     assert doc["scenarios"][0]["start_capabilities"]
-
