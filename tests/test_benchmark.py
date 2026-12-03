@@ -154,21 +154,91 @@ async def test_redradius_chain_arm_uses_main_chain_whatif_and_counts_reexecution
 from minired.chain import ChainReport, HopResult  # noqa: E402
 
 
-def _hop(pid, enabled_by=(), modeled=False, grant_basis="observed"):
+def _hop(pid, enabled_by=(), modeled=False, grant_basis="observed", requires=(), grants=()):
     return HopResult(playbook=pid, status="verified", enabled_by=list(enabled_by),
-                     depends_on_modeled=modeled, grant_basis=grant_basis)
+                     depends_on_modeled=modeled, grant_basis=grant_basis,
+                     requires=list(requires), granted=list(grants))
 
 
-def test_f1_paths_differ_from_hops_on_a_converging_fixture():
-    base = ChainReport(breach_id="x", hops=[_hop("A"), _hop("B"), _hop("X", ["A", "B"])])
-    res = ChainReport(breach_id="x", hops=[_hop("A"), _hop("X", ["A"])])
-    assert bm.verified_paths(base) == {"A": "observed", "A>X": "observed",
-                                       "B": "observed", "B>X": "observed"}
-    out = bm.blocked(bm.exposure(base), bm.exposure(res))
-    assert out["hops_blocked"]["observed"] == ["B"]                 # X is still reached...
-    assert out["paths_blocked"]["observed"] == ["B", "B>X"]         # ...but one route into it is lost
-    cond = ChainReport(breach_id="x", hops=[_hop("A", grant_basis="modeled"), _hop("X", ["A"], True)])
-    assert bm.verified_paths(cond) == {"A": "observed", "A>X": "conditional"}
+def _rep(*hops):
+    return ChainReport(breach_id="x", hops=list(hops))
+
+
+def test_f1_routes_alternative_providers_are_separate_routes():
+    # A and B each grant x; X needs x. Blocking B loses one route, X stays reachable.
+    base = _rep(_hop("A", requires=["s"], grants=["x"]), _hop("B", requires=["s"], grants=["x"]),
+                _hop("X", ["A", "B"], requires=["x"]))
+    res = _rep(_hop("A", requires=["s"], grants=["x"]), _hop("X", ["A"], requires=["x"]))
+    assert bm.verified_routes(base, ["s"]) == {"A": "observed", "B": "observed",
+                                               "X<-A": "observed", "X<-B": "observed"}
+    out = bm.blocked(bm.exposure(base, ["s"]), bm.exposure(res, ["s"]))
+    assert out["hops_blocked"]["observed"] == ["B"]
+    assert out["paths_blocked"]["observed"] == ["B", "X<-B"]
+
+
+def test_r2_f1_and_prerequisite_is_one_route_not_two():
+    # T requires x AND y; A grants x, B grants y: one route needing both (R2-F1 probe).
+    base = _rep(_hop("A", requires=["s"], grants=["x"]), _hop("B", requires=["s"], grants=["y"]),
+                _hop("T", ["A", "B"], requires=["x", "y"]))
+    routes = bm.verified_routes(base, ["s"])
+    assert routes == {"A": "observed", "B": "observed", "T<-A+B": "observed"}
+    # blocking B breaks T's only complete prerequisite set: the route is blocked
+    res = _rep(_hop("A", requires=["s"], grants=["x"]))
+    out = bm.blocked(bm.exposure(base, ["s"]), bm.exposure(res, ["s"]))
+    assert out["paths_blocked"]["observed"] == ["B", "T<-A+B"]
+    assert out["hops_blocked"]["observed"] == ["B", "T"]
+
+
+def test_r2_f1_mixed_evidence_alternative_providers_are_classed_per_route():
+    # A (observed) and M (modeled) both grant x to T: T<-A observed, T<-M conditional,
+    # even though chain.py's run order tainted T (depends_on_modeled=True).
+    base = _rep(_hop("A", requires=["s"], grants=["x"]),
+                _hop("M", requires=["s"], grants=["x"], grant_basis="modeled"),
+                _hop("T", ["M", "A"], modeled=True, requires=["x"]))
+    assert bm.verified_routes(base, ["s"]) == {"A": "observed", "M": "observed",
+                                               "T<-A": "observed", "T<-M": "conditional"}
+    exp = bm.exposure(base, ["s"])
+    assert "T" in exp["verified_hops"]["observed"]          # an observed route reaches it
+    assert exp["hop_class_differs_from_chain_attribution"] == ["T"]
+
+
+def test_r2_f1_sibling_shapes_cycles_redundant_providers_and_start_caps():
+    # cycle B<->C: C needs y from B, B needs x from A or C; routes must stay acyclic and minimal
+    rep = _rep(_hop("A", requires=["s"], grants=["x"]), _hop("B", requires=["x"], grants=["y"]),
+               _hop("C", requires=["y"], grants=["x"]), _hop("T", requires=["x"]))
+    r = bm.verified_routes(rep, ["s"])
+    assert r["B<-A"] == "observed" and r["C<-A+B"] == "observed"
+    assert "T<-A" in r and "T<-A+B+C" not in r              # non-minimal route via C dropped
+    # a provider of both x and y makes one route; the extra provider of y is not minimal
+    rep = _rep(_hop("P", requires=["s"], grants=["x", "y"]), _hop("Q", requires=["s"], grants=["y"]),
+               _hop("T", requires=["x", "y"]))
+    assert {k for k in bm.verified_routes(rep, ["s"]) if k.startswith("T")} == {"T<-P"}
+    # a capability already in the start set needs no provider; a missing one gives no route
+    rep = _rep(_hop("A", requires=["s"], grants=["x"]), _hop("T", requires=["s", "x", "z"]))
+    assert not any(k.startswith("T") for k in bm.verified_routes(rep, ["s"]))
+    # an unsatisfiable loop (both verified in a malformed report) yields no route
+    rep = _rep(_hop("U", requires=["v"], grants=["w"]), _hop("V", requires=["w"], grants=["v"]))
+    assert bm.verified_routes(rep, ["s"]) == {}
+
+
+def test_r2_f1_route_guard_reports_not_measured(monkeypatch):
+    rep = _rep(_hop("A", requires=["s"], grants=["x"]), _hop("B", requires=["s"], grants=["x"]),
+               _hop("T", requires=["x"]))
+    monkeypatch.setattr(bm, "MAX_ROUTES", 1)
+    exp = bm.exposure(rep, ["s"])
+    assert exp["verified_paths"] == "not measured"
+    assert exp["hop_class_basis"].startswith("chain run-order")
+    assert bm.blocked(exp, exp)["paths_blocked"] == "not measured"
+
+
+@pytest.mark.asyncio
+async def test_r2_f1_real_chain_routes_use_capabilities():
+    c = ctx(JUNIOR)
+    rep = await bm.evaluate(c, [])
+    routes = bm.verified_routes(rep, c.start_capabilities)
+    assert routes["P3<-P4+P7"] == "conditional"             # P4 needs P7's modeled grant
+    assert routes["P2<-P8"] == "conditional"                # P2 needs P8's context AND own scope
+    assert routes["P6"] == "observed"
 
 
 @pytest.mark.asyncio
@@ -183,7 +253,7 @@ async def test_f2_severity_ranks_controls_for_verified_findings_first():
 
 
 def test_f3_every_arm_declares_complete_structured_inputs():
-    for name in ("severity", "graph-chokepoint", "redradius-chain-whatif", "redradius-whatif"):
+    for name in bm.STRATEGIES:
         inp = bm.STRATEGIES[name].inputs
         assert set(inp) == {"ranking_inputs", "sandbox_replay", "scenario_scoped", "evaluator_overlap"}
     for name in ("redradius-chain-whatif", "redradius-whatif"):
@@ -214,7 +284,7 @@ async def test_f5_f6_summary_rows_use_recorded_cap_and_show_spend():
     md = bm.render_summary(doc)
     assert "1 synthetic scenario(s)" in md and "Two synthetic" not in md   # from the data
     assert doc["limitations"][0].startswith("Pilot: 1 synthetic scenario(s)")
-    assert "Blocked paths differ from blocked hops in" in md
+    assert "Blocked routes differ in count from blocked hops in" in md
     for row in rows:
         cap, spent, selected = int(row[0].strip("| ")), int(row[1]), row[3]
         assert spent == by_cap[cap]["effort_spent"]
@@ -274,3 +344,76 @@ async def test_f7_a_plugin_cannot_change_shared_budget_or_evaluator_inputs():
         for r in arm["results"]:
             assert sum(effort[c] for c in r["selected_controls"]) <= r["budget_cap"]
     assert doc["scenarios"][0]["start_capabilities"]
+
+
+# ---- correction cycle 2 (RR-R07-R2 findings) --------------------------------- #
+@pytest.mark.asyncio
+async def test_r2_f2_matched_evidence_arms_and_quantified_ranking_evidence():
+    doc = await bm.run_benchmark({**CONFIG, "budgets": [1, 2],
+                                  "strategies": ["severity", "severity-replay", "graph-replay",
+                                                 "redradius-chain-whatif"]})
+    arms = {a["strategy"]: a for a in doc["scenarios"][0]["strategies"]}
+    assert arms["severity"]["evidence_group"] == "static"
+    assert arms["severity"]["ranking_evidence"]["chained_counterfactual_evaluations"] == 0
+    for n in ("severity-replay", "graph-replay", "redradius-chain-whatif"):
+        assert arms[n]["evidence_group"] == "chain-replay"
+        ev = arms[n]["ranking_evidence"]
+        assert ev["chained_counterfactual_evaluations"] > 0
+        assert ev["cells_where_selection_was_pre_measured"] == sum(
+            r["selection_pre_measured"] for r in arms[n]["results"])
+    # merchant: graph-replay's first pick cuts the most verified hops per effort point
+    assert arms["graph-replay"]["ranking"][0] == "kyc_stepup_authz"
+    assert not any(r["selection_pre_measured"] for r in arms["severity"]["results"])
+    md = bm.render_summary(doc)
+    assert "Matched evidence: chain-replay arms only" in md
+    assert "Chained counterfactual evaluations" in md
+
+
+@pytest.mark.asyncio
+async def test_r2_f3_overlapping_runs_are_rejected_and_the_survivor_matches_serial():
+    import asyncio
+    cfg = {**CONFIG, "budgets": [1], "strategies": ["severity"]}
+    serial = await bm.run_benchmark(cfg)
+    out = await asyncio.gather(bm.run_benchmark(cfg), bm.run_benchmark(cfg), return_exceptions=True)
+    errors = [o for o in out if isinstance(o, Exception)]
+    docs = [o for o in out if not isinstance(o, Exception)]
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError)
+    assert "in progress" in str(errors[0])
+    strip = lambda d: [[r["selected_controls"], r["residual"]] for a in d["scenarios"][0]["strategies"]
+                       for r in a["results"]]
+    assert strip(docs[0]) == strip(serial)
+    assert control_plane.active() == []
+    # the lock is released after a rejected and after a failed run
+    with pytest.raises(ValueError):
+        await bm.run_benchmark({**cfg, "strategies": ["nope"]})
+    assert strip(await bm.run_benchmark(cfg)) == strip(serial)
+
+
+@pytest.mark.parametrize("budgets", [[-1], [1.5], [2.0], [True], ["2"], [], [1, 1]])
+@pytest.mark.asyncio
+async def test_r2_f5_invalid_budgets_are_rejected_before_any_sandbox_run(budgets):
+    with bm.count_executions() as n:
+        with pytest.raises(ValueError):
+            await bm.run_benchmark({**CONFIG, "budgets": budgets, "strategies": ["severity"]})
+    assert n["n"] == 0
+
+
+@pytest.mark.asyncio
+async def test_r2_f5_zero_budget_is_accepted_and_other_config_errors_rejected():
+    doc = await bm.run_benchmark({**CONFIG, "budgets": [0], "strategies": ["severity"]})
+    r = doc["scenarios"][0]["strategies"][0]["results"][0]
+    assert (r["budget_cap"], r["effort_spent"], r["selected_controls"]) == (0, 0, [])
+    for bad in ({**CONFIG, "scenarios": []}, {**CONFIG, "scenarios": ["nope.yaml"]},
+                {k: v for k, v in CONFIG.items() if k != "budgets"},
+                {**CONFIG, "strategies": ["severity", "severity"]}):
+        with pytest.raises(ValueError):
+            await bm.run_benchmark({"strategies": ["severity"], **bad})
+
+
+def test_r2_f4_readme_states_cap_and_ranking_scope():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme[readme.index("### Control-prioritisation benchmark"):]
+    section = section[:section.index("The engine is")]
+    assert "**cap**" in section and "spend less" in section
+    assert "all registered primitives, whatever the scenario" in section
+    assert "same effort budget" not in section
