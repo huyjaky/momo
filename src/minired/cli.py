@@ -131,21 +131,64 @@ def chain_whatif(
 
     rep = asyncio.run(chain_what_if(Path(root) / profile, Path(root) / ecosystem))
     typer.echo(f"Breach: {rep.breach_id}")
-    typer.echo(f"Baseline: {rep.baseline['verified_hops']} verified hops | "
-               f"realized {fmt_vnd(rep.baseline['realized_vnd'])}")
-    typer.echo("Greedy remediation order (most realized VND removed per effort point, chain re-run):")
-    cum = 0
-    for i, s in enumerate(rep.greedy, 1):
-        cum += s.effort
-        typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
-                   f"removes {fmt_vnd(s.realized_removed_vnd)}  blocks: {', '.join(s.hops_blocked) or '-'}")
-    typer.echo(f"Residual with all controls: realized {fmt_vnd(rep.residual_all['realized_vnd'])}, "
-               f"{rep.residual_all['verified_hops']} verified hops")
+    b, r = rep.baseline, rep.residual_all
+    typer.echo(f"Baseline: {b['verified_hops']} verified hops ({b['fully_verified_hops']} fully) | "
+               f"observed {fmt_vnd(b['observed_realized_vnd'])} | "
+               f"conditional {fmt_vnd(b['conditional_realized_vnd'])}")
+    for title, steps in (("Observed ranking (verified-path money)", rep.observed),
+                         ("Conditional ranking (holds only if the modeled edge does)", rep.conditional)):
+        typer.echo(f"{title}:")
+        cum = 0
+        for i, s in enumerate(steps, 1):
+            cum += s.effort
+            typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
+                       f"removes {fmt_vnd(s.removed_vnd)}  blocks: {', '.join(s.hops_blocked) or '-'}")
+        if not steps:
+            typer.echo("  (nothing to remove on this basis)")
+    for x in rep.rejected:
+        typer.echo(f"Rejected (business regression): {x.control} - {x.reason}")
+    typer.echo(f"Combined regression with recommended set: {'pass' if rep.combined_regression_passed else 'FAIL'}")
+    typer.echo(f"Residual with all allowed controls: observed {fmt_vnd(r['observed_realized_vnd'])}, "
+               f"conditional {fmt_vnd(r['conditional_realized_vnd'])}, {r['verified_hops']} verified hops")
 
     out = Path(root) / "artifacts" / "chain"
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{rep.breach_id}-whatif.json").write_text(rep.model_dump_json(indent=2), encoding="utf-8")
     typer.echo(f"artifacts -> {out / (rep.breach_id + '-whatif.json')}")
+
+
+_CTX = "config/ecosystem/context/superapp_ops_notes.md"
+
+
+@app.command("ecosystem-reason")
+def ecosystem_reason(
+    context: str = typer.Option(_CTX, help="Free-text ecosystem context document."),
+    truth: str = typer.Option(_CTX.replace(".md", ".truth.yaml"), help="Held-out truth (scoring only)."),
+    ecosystem: str = typer.Option(_ECO, help="Ecosystem trust model YAML."),
+    no_llm: bool = typer.Option(False, help="Run the deterministic baselines only."),
+    root: str = ".",
+):
+    """LLM proposes trust edges with source quotes; code validates; scored vs baselines."""
+    from .ecosystem import load_ecosystem
+    from .ecosystem_reasoner import reason
+
+    rep = reason(load_ecosystem(Path(root) / ecosystem), Path(root) / context, Path(root) / truth,
+                 use_llm=not no_llm)
+    for r in rep.results:
+        if not r.available:
+            typer.echo(f"[{r.proposer}] unavailable: {r.note}")
+            continue
+        m = r.metrics
+        typer.echo(f"[{r.proposer}] precision {m.precision} recall {m.recall} f1 {m.f1} "
+                   f"(accepted {len(r.accepted)}, rejected {len(r.rejected)})")
+        for e in r.accepted:
+            typer.echo(f"    {e.primitive} -> {e.grant}  [{e.status}]")
+        for x in r.rejected:
+            typer.echo(f"    REJECTED {x.proposal.primitive} {x.proposal.grants}: {x.reason}")
+    out = Path(root) / "artifacts" / "ecosystem"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "reasoning.json").write_text(rep.model_dump_json(indent=2), encoding="utf-8")
+    typer.echo(f"Edges are hypotheses until a human approves them. artifacts -> {out / 'reasoning.json'}")
 
 
 @app.command()

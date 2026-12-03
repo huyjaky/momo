@@ -76,6 +76,8 @@ export interface CampaignState {
   steps: number;
   findings: Finding[];
   started_at?: string;
+  sequence_mermaid?: string; // attacker -> gateway -> microservices (gateway spans)
+  topology_mermaid?: string;
 }
 
 export type SentinelStatus =
@@ -154,6 +156,8 @@ export interface ControlResult {
   reduction_vnd: Record<string, number>;
   paths_blocked: string[];
   data_exposures_removed: number;
+  regression_passed?: boolean;
+  regression_detail?: string;
 }
 
 export interface PrimitiveResult {
@@ -174,6 +178,7 @@ export interface WhatIfReport {
   baseline: ScenarioRun;
   controls: ControlResult[];
   combined: ScenarioRun;
+  rejected?: string[];
   notes: string[];
   generated_at?: string;
 }
@@ -195,6 +200,9 @@ export interface HopResult {
   proposed_by: string; // "llm" | "deterministic"
   hypothesis: string;
   order: number;
+  // fully_verified: every enabling grant observed · locally_verified: rests on a modeled edge
+  evidence?: "fully_verified" | "locally_verified" | "blocked" | "unreachable" | string;
+  sequence_mermaid?: string; // this hop alone
 }
 
 export type ChainPlanner = "deterministic" | "llm";
@@ -209,26 +217,41 @@ export interface ChainReport {
   affected: Record<string, string[]>;
   planner: string;
   notes: string[];
+  sequence_mermaid?: string;
+  topology_mermaid?: string;
+}
+
+export interface ChainExposure {
+  verified_hops: number;
+  fully_verified_hops: number;
+  observed_vnd: Record<string, number>;
+  modeled_vnd: Record<string, number>;
+  observed_realized_vnd: number;
+  conditional_realized_vnd: number;
 }
 
 export interface ControlStep {
   control: string;
   effort: number;
-  realized_removed_vnd: number;
+  basis: "observed" | "conditional";
+  removed_vnd: number;
+  observed_removed_vnd: number;
+  conditional_removed_vnd: number;
   hops_blocked: string[];
-  residual: {
-    verified_hops: number;
-    observed_vnd: Record<string, number>;
-    modeled_vnd: Record<string, number>;
-    realized_vnd: number;
-  };
+  residual: ChainExposure;
+  regression_passed: boolean;
+  regression_detail: string;
+  recommendation: "recommend" | "conditional" | string;
 }
 
 export interface ChainWhatIf {
   breach_id: string;
-  baseline: ControlStep["residual"];
-  greedy: ControlStep[];
-  residual_all: ControlStep["residual"];
+  baseline: ChainExposure;
+  observed: ControlStep[];
+  conditional: ControlStep[];
+  rejected: { control: string; reason: string }[];
+  combined_regression_passed: boolean;
+  residual_all: ChainExposure;
   notes: string[];
 }
 

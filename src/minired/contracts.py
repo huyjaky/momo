@@ -211,3 +211,5 @@ class CampaignState(BaseModel):
     steps: int = 0
     findings: list[Finding] = Field(default_factory=list)
     started_at: datetime = Field(default_factory=_utcnow)
+    sequence_mermaid: str = ""     # attacker -> gateway -> microservices, from gateway spans
+    topology_mermaid: str = ""

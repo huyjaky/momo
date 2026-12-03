@@ -15,6 +15,7 @@ import { VerdictBadge, SeverityTag } from "@/components/StatusBadge";
 import { AsyncState } from "@/components/AsyncState";
 import { CodeBlock } from "@/components/CodeBlock";
 import { ImpactTotals, AffectedEntities, hasMoney } from "@/components/Impact";
+import { TracePanel } from "@/components/TracePanel";
 
 function FindingView({ f }: { f: Finding }) {
   const poc = (f.poc_curl ?? []).join("\n");
@@ -214,6 +215,16 @@ export default function CampaignsPage() {
           )}
         </section>
       </div>
+
+      {result && !runningFile && (result.topology_mermaid || result.sequence_mermaid) ? (
+        <div className="mt-6 feedin">
+          <TracePanel
+            key={selected ?? "trace"}
+            topology={result.topology_mermaid ?? ""}
+            sequence={result.sequence_mermaid ?? ""}
+          />
+        </div>
+      ) : null}
     </>
   );
 }

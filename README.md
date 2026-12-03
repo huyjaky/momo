@@ -31,7 +31,25 @@ verified control ranking. The rationale and competitive research are in
 - **Control plane + what-if** (`sandbox_target/app/controls.py`, `minired/whatif.py`):
   9 controls, one per seeded vulnerability. Their state is a Python API only, so
   nothing reachable over HTTP can change it.
-- `conda run -n minired python -m pytest tests/ -q` → **99 passed**
+- **Evidence-aware, regression-gated what-if** (`minired/chain.py`, `minired/regression.py`):
+  each verified hop is `fully_verified` (every enabling grant observed) or
+  `locally_verified` (rests on a modeled edge). Chained what-if ranks controls twice,
+  never mixing the two kinds of money: **recommend** (observed-path money) and
+  **conditional** (money behind a modeled edge). Every control has one positive-path
+  check (honest checkout, a single valid refund, the owning tenant opening its own
+  mini-app …). A control that breaks its check is rejected and never ranked, and the
+  recommended set is re-checked with all of its controls on together.
+- **AI ecosystem reasoning slice** (`minired/ecosystem_reasoner.py`,
+  `python -m minired.cli ecosystem-reason`): an LLM reads a synthetic context document
+  (`config/ecosystem/context/`) and proposes trust edges, each with a verbatim quote.
+  Code accepts an edge only if its primitive and capability are known and the quote is
+  really in the document. Accepted edges are `hypothesized` until a human approves them.
+  Results are scored against a held-out truth file next to two deterministic baselines
+  (the static model and a lexical reader). Without an LLM key, the LLM row reports
+  "unavailable" and nothing is faked.
+- `conda run -n minired python -m pytest tests/ -q` → **118 passed**. A fresh env from
+  `pip install -e .[dev]` collects all of them (boto3 + moto are pinned in `[dev]` and
+  `environment.yml`).
 - Every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…` plus the observed VND.
 
 - **Cross-system chained assessment** (`minired/chain.py`, `minired/ecosystem.py`): an
@@ -92,6 +110,24 @@ the reachable frontier; the deterministic Policy Oracle still verifies every hop
 grants capabilities only when verified, so the LLM cannot invent propagation. With no provider
 configured it falls back to the deterministic planner, so the loop never breaks. Configure a
 provider with `MINIRED_LLM_*` (see `.env.example`).
+
+### Microservice topology + request-trace diagrams
+The sandbox runs as **nine domain microservices behind an API gateway**
+(`src/sandbox_target/app/services.py`): `wallet-svc`, `checkout-svc`, `settlement-svc`,
+`kyc-svc`, `promo-svc`, `miniapp-registry-svc`, `assistant-svc`, `memory-svc` and
+`holds-svc`, each owning its own state namespace and datastore. The gateway (`main.app`)
+forwards every request to its owning service over HTTP and records one span per hop,
+tagged with the attacker's `X-RedTeam-Session-ID`. `GET /topology` lists the services.
+
+Every campaign and chain report now carries two **Mermaid** diagrams built only from those
+spans (`minired/diagram.py`): a **service map** (which microservices each playbook reached,
+red = oracle-verified breach, green = blocked by a control) and a **sequence diagram**
+(attacker → gateway → service → datastore, one shaded block per hop). The console renders
+both in a *Request trace* panel on `/chain` (with a per-hop focus) and `/campaigns`.
+Honest scope: services share one process (in-process ASGI), so the control plane and
+what-if keep working; it is a realistic topology and request path, not a distributed
+system. Run one service alone with
+`python -m sandbox_target.app.services wallet-svc --port 8101`.
 
 The engine is **pluggable**: playbooks and their invariant checks self-register,
 routers auto-discover, and the planner/oracle are data-driven — **adding a playbook
@@ -175,7 +211,7 @@ cp .env.example .env     # MINIRED_ANTHROPIC_API_KEY — optional for the determ
 ```bash
 # 1. All self-checks (per-playbook e2e + momo_sim + dashboard + contracts)
 conda run -n minired python -m pytest tests/ -q
-#   => 99 passed
+#   => 118 passed
 
 # 2. Run one playbook campaign end-to-end; prints a CONFIRMED finding + a PoC cURL
 conda run -n minired python -m minired.cli run config/campaigns/refund_race.yaml

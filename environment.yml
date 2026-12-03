@@ -22,3 +22,6 @@ dependencies:
       - openai
       - pytest
       - pytest-asyncio
+      # momo_sim simulated-AWS layer (in-process mocks; tests import it)
+      - boto3==1.44.12
+      - "moto[s3,dynamodb]==5.2.6"

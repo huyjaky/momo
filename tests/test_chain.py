@@ -79,12 +79,54 @@ async def test_blocking_p7_cascades_through_the_modeled_chain():
 async def test_chain_what_if_is_cascade_and_effort_aware():
     rep = await chain_what_if(JUNIOR, ECO)
     assert rep.baseline["verified_hops"] == 9
-    controls = [s.control for s in rep.greedy]
-    assert "deeplink_tenant_check" in controls, "the cascade control must be chosen"
-    cascade = next(s for s in rep.greedy if s.control == "deeplink_tenant_check")
-    assert len(cascade.hops_blocked) >= 4, "blocking P7 should block several downstream hops"
-    assert rep.residual_all["realized_vnd"] == 0
+    assert rep.baseline["fully_verified_hops"] == 3   # P6, P7, P8 — the rest ride a modeled grant
+    # Observed money (P6 tamper, 999,999) and conditional money are ranked separately.
+    assert [s.control for s in rep.observed] == ["server_side_price"]
+    assert rep.observed[0].removed_vnd == 999_999 and rep.observed[0].recommendation == "recommend"
+    top = rep.conditional[0]
+    assert top.control == "deeplink_tenant_check", "the cascade control leads the conditional ranking"
+    assert top.recommendation == "conditional" and len(top.hops_blocked) >= 4
+    assert not rep.rejected and rep.combined_regression_passed
+    assert all(s.regression_passed for s in rep.observed + rep.conditional)
+    assert rep.residual_all["observed_realized_vnd"] == rep.residual_all["conditional_realized_vnd"] == 0
     assert control_plane.active() == []
+
+
+@pytest.mark.asyncio
+async def test_hop_evidence_separates_fully_and_locally_verified():
+    rep = await run_chain_from_profile(JUNIOR, ECO)
+    ev = {h.playbook: h.evidence for h in rep.hops}
+    fully = ("P6", "P7", "P8")   # reachable from the dev's own scopes
+    assert all(ev[p] == "fully_verified" for p in fully)
+    assert all(ev[p] == "locally_verified" for p in ev if p not in fully)
+    assert rep.evidence_counts["fully_verified"] == 3
+
+
+@pytest.mark.asyncio
+async def test_control_failing_business_regression_is_never_ranked(monkeypatch):
+    from minired import regression
+
+    op, check = regression.POSITIVE["server_side_price"]
+
+    async def fails_when_on(c):  # valid at baseline, breaks honest checkout once the control is on
+        if control_plane.enabled("server_side_price"):
+            return False, "honest checkout rejected"
+        return await check(c)
+
+    monkeypatch.setitem(regression.POSITIVE, "server_side_price", (op, fails_when_on))
+    rep = await chain_what_if(JUNIOR, ECO)
+    assert [x.control for x in rep.rejected] == ["server_side_price"]
+    assert "server_side_price" not in {s.control for s in rep.observed + rep.conditional}
+    assert rep.residual_all["observed_realized_vnd"] == 999_999, "the unfixed tamper stays as residual"
+
+
+@pytest.mark.asyncio
+async def test_every_positive_check_passes_at_baseline_and_with_its_control():
+    from minired import regression
+
+    res = await regression.check_all(list(regression.POSITIVE))
+    bad = {c: r.detail for c, r in res.items() if not r.recommendable}
+    assert not bad, bad
 
 
 class _PivotFirstLLM:
