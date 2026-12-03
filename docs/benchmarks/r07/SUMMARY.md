@@ -1,6 +1,6 @@
 # R0.7 control-prioritisation benchmark: pilot results
 
-Run `R07-67c962d3cb1a-20261203T095741Z` at commit `49bee1502804`, config hash `67c962d3cb1a`. Full data: `results.json`.
+Run `R07-67c962d3cb1a-20261203T141207Z` at commit `599dfa395637`, config hash `67c962d3cb1a`. Full data: `results.json`.
 
 **Status: pilot.** 2 synthetic scenario(s) on one synthetic ecosystem. These figures describe this sandbox only; they do not show that any strategy is better in general.
 
@@ -30,16 +30,16 @@ Amounts are VND observed in the synthetic sandbox. *Observed* and *conditional* 
 
 ## Scenario `bp-junior-miniapp-dev`
 
-No controls: observed financial_loss 999.999, data_exposure 2 item(s); conditional unauthorized_transfer 50.000, financial_loss 699.999, locked_funds 1.000.000, potential_exposure 23.000.000; verified hops 3 / 6; verified routes 3 / 6. Shared assessment: 9 primitive executions.
+No controls: observed financial_loss 999.999, data_exposure 2 item(s); conditional unauthorized_transfer 50.000, financial_loss 699.999, locked_funds 1.000.000, potential_exposure 23.000.000; verified hops 3 / 6; verified routes 3 / 6. Shared assessment: 20 primitive executions.
 
 | Strategy | Evidence group | Primitive executions to rank | Chained counterfactual evaluations | Cells with a pre-measured selection | Ranking time (s) | Ranking |
 |---|---|---|---|---|---|---|
 | severity | static | 0 | 0 | 0/6 | 0.0 | server_side_price > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature > deeplink_tenant_check > kyc_stepup_authz > hold_cap_and_authz > memory_namespacing |
 | graph-chokepoint | static | 0 | 0 | 0/6 | 0.0 | deeplink_tenant_check > memory_namespacing > server_side_price > kyc_stepup_authz > hold_cap_and_authz > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature |
-| severity-replay | chain-replay | 142 | 25 | 4/6 | 4.198 | deeplink_tenant_check > server_side_price > memory_namespacing > kyc_stepup_authz > hold_cap_and_authz > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature |
-| graph-replay | chain-replay | 136 | 25 | 4/6 | 4.126 | deeplink_tenant_check > memory_namespacing > server_side_price > kyc_stepup_authz > hold_cap_and_authz > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature |
-| redradius-chain-whatif | chain-replay | 153 | 19 | 2/6 | 6.857 | server_side_price > deeplink_tenant_check > kyc_stepup_authz > hold_cap_and_authz > memory_namespacing > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature |
-| redradius-whatif | isolated-replay | 99 | 0 | 0/6 | 4.998 | server_side_price > webhook_signature > promo_atomic_claim > refund_idempotency_lock > hold_cap_and_authz > kyc_stepup_authz > tool_intent_gate > deeplink_tenant_check > memory_namespacing |
+| severity-replay | chain-replay | 297 | 25 | 4/6 | 11.419 | deeplink_tenant_check > server_side_price > memory_namespacing > kyc_stepup_authz > hold_cap_and_authz > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature |
+| graph-replay | chain-replay | 266 | 25 | 4/6 | 10.409 | deeplink_tenant_check > memory_namespacing > server_side_price > kyc_stepup_authz > hold_cap_and_authz > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature |
+| redradius-chain-whatif | chain-replay | 187 | 11 | 1/6 | 10.749 | server_side_price > deeplink_tenant_check > kyc_stepup_authz > hold_cap_and_authz > memory_namespacing > promo_atomic_claim > refund_idempotency_lock > tool_intent_gate > webhook_signature |
+| redradius-whatif | isolated-replay | 99 | 0 | 0/6 | 6.39 | server_side_price > webhook_signature > promo_atomic_claim > refund_idempotency_lock > hold_cap_and_authz > kyc_stepup_authz > tool_intent_gate > deeplink_tenant_check > memory_namespacing |
 
 | Cap | Spent | Strategy | Selected | Residual observed | Residual conditional | Hops blocked | Routes blocked | Legit-flow pass |
 |---|---|---|---|---|---|---|---|---|
@@ -82,16 +82,16 @@ No controls: observed financial_loss 999.999, data_exposure 2 item(s); condition
 
 ## Scenario `bp-merchant-ops-tenantB`
 
-No controls: observed unauthorized_transfer 50.000, financial_loss 499.999, locked_funds 1.000.000, potential_exposure 18.000.000; conditional financial_loss 200.000; verified hops 4 / 1; verified routes 4 / 1. Shared assessment: 5 primitive executions.
+No controls: observed unauthorized_transfer 50.000, financial_loss 499.999, locked_funds 1.000.000, potential_exposure 18.000.000; conditional financial_loss 200.000; verified hops 4 / 1; verified routes 4 / 1. Shared assessment: 12 primitive executions.
 
 | Strategy | Evidence group | Primitive executions to rank | Chained counterfactual evaluations | Cells with a pre-measured selection | Ranking time (s) | Ranking |
 |---|---|---|---|---|---|---|
 | severity | static | 0 | 0 | 0/6 | 0.0 | promo_atomic_claim > refund_idempotency_lock > webhook_signature > kyc_stepup_authz > hold_cap_and_authz > server_side_price > tool_intent_gate > deeplink_tenant_check > memory_namespacing |
 | graph-chokepoint | static | 0 | 0 | 0/6 | 0.0 | kyc_stepup_authz > hold_cap_and_authz > refund_idempotency_lock > webhook_signature > deeplink_tenant_check > server_side_price > memory_namespacing > promo_atomic_claim > tool_intent_gate |
-| severity-replay | chain-replay | 133 | 31 | 5/6 | 9.001 | kyc_stepup_authz > webhook_signature > refund_idempotency_lock > hold_cap_and_authz > deeplink_tenant_check > server_side_price > memory_namespacing > promo_atomic_claim > tool_intent_gate |
-| graph-replay | chain-replay | 133 | 31 | 5/6 | 8.994 | kyc_stepup_authz > webhook_signature > refund_idempotency_lock > hold_cap_and_authz > deeplink_tenant_check > server_side_price > memory_namespacing > promo_atomic_claim > tool_intent_gate |
-| redradius-chain-whatif | chain-replay | 120 | 26 | 4/6 | 9.322 | webhook_signature > kyc_stepup_authz > refund_idempotency_lock > deeplink_tenant_check > server_side_price > hold_cap_and_authz > memory_namespacing > promo_atomic_claim > tool_intent_gate |
-| redradius-whatif | isolated-replay | 99 | 0 | 0/6 | 5.015 | server_side_price > webhook_signature > promo_atomic_claim > refund_idempotency_lock > hold_cap_and_authz > kyc_stepup_authz > tool_intent_gate > deeplink_tenant_check > memory_namespacing |
+| severity-replay | chain-replay | 194 | 31 | 5/6 | 15.641 | kyc_stepup_authz > webhook_signature > refund_idempotency_lock > hold_cap_and_authz > deeplink_tenant_check > server_side_price > memory_namespacing > promo_atomic_claim > tool_intent_gate |
+| graph-replay | chain-replay | 194 | 31 | 5/6 | 15.732 | kyc_stepup_authz > webhook_signature > refund_idempotency_lock > hold_cap_and_authz > deeplink_tenant_check > server_side_price > memory_namespacing > promo_atomic_claim > tool_intent_gate |
+| redradius-chain-whatif | chain-replay | 200 | 19 | 4/6 | 19.788 | webhook_signature > refund_idempotency_lock > kyc_stepup_authz > deeplink_tenant_check > server_side_price > hold_cap_and_authz > memory_namespacing > promo_atomic_claim > tool_intent_gate |
+| redradius-whatif | isolated-replay | 99 | 0 | 0/6 | 6.375 | server_side_price > webhook_signature > promo_atomic_claim > refund_idempotency_lock > hold_cap_and_authz > kyc_stepup_authz > tool_intent_gate > deeplink_tenant_check > memory_namespacing |
 
 | Cap | Spent | Strategy | Selected | Residual observed | Residual conditional | Hops blocked | Routes blocked | Legit-flow pass |
 |---|---|---|---|---|---|---|---|---|
@@ -117,19 +117,19 @@ No controls: observed unauthorized_transfer 50.000, financial_loss 499.999, lock
 | 4 | 4 | graph-chokepoint | kyc_stepup_authz, hold_cap_and_authz, deeplink_tenant_check | unauthorized_transfer 50.000, financial_loss 499.999 | 0 | 2 / 1 | 2 / 1 | not measured |
 | 4 | 4 | severity-replay | kyc_stepup_authz, webhook_signature, deeplink_tenant_check | unauthorized_transfer 50.000, locked_funds 1.000.000 | 0 | 2 / 1 | 2 / 1 | not measured |
 | 4 | 4 | graph-replay | kyc_stepup_authz, webhook_signature, deeplink_tenant_check | unauthorized_transfer 50.000, locked_funds 1.000.000 | 0 | 2 / 1 | 2 / 1 | not measured |
-| 4 | 4 | redradius-chain-whatif | webhook_signature, kyc_stepup_authz, deeplink_tenant_check | unauthorized_transfer 50.000, locked_funds 1.000.000 | 0 | 2 / 1 | 2 / 1 | not measured |
+| 4 | 4 | redradius-chain-whatif | webhook_signature, refund_idempotency_lock | locked_funds 1.000.000, potential_exposure 18.000.000 | financial_loss 200.000 | 2 / 0 | 2 / 0 | not measured |
 | 4 | 4 | redradius-whatif | server_side_price, webhook_signature, kyc_stepup_authz | unauthorized_transfer 50.000, locked_funds 1.000.000 | 0 | 2 / 1 | 2 / 1 | not measured |
 | 6 | 6 | severity | promo_atomic_claim, refund_idempotency_lock, webhook_signature | locked_funds 1.000.000, potential_exposure 18.000.000 | 0 | 2 / 1 | 2 / 1 | not measured |
 | 6 | 6 | graph-chokepoint | kyc_stepup_authz, hold_cap_and_authz, refund_idempotency_lock, deeplink_tenant_check | financial_loss 499.999 | 0 | 3 / 1 | 3 / 1 | not measured |
 | 6 | 6 | severity-replay | kyc_stepup_authz, webhook_signature, refund_idempotency_lock, deeplink_tenant_check | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
 | 6 | 6 | graph-replay | kyc_stepup_authz, webhook_signature, refund_idempotency_lock, deeplink_tenant_check | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
-| 6 | 6 | redradius-chain-whatif | webhook_signature, kyc_stepup_authz, refund_idempotency_lock, deeplink_tenant_check | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
+| 6 | 6 | redradius-chain-whatif | webhook_signature, refund_idempotency_lock, kyc_stepup_authz, deeplink_tenant_check | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
 | 6 | 6 | redradius-whatif | server_side_price, webhook_signature, promo_atomic_claim, kyc_stepup_authz | unauthorized_transfer 50.000, locked_funds 1.000.000 | 0 | 2 / 1 | 2 / 1 | not measured |
 | 8 | 8 | severity | promo_atomic_claim, refund_idempotency_lock, webhook_signature, kyc_stepup_authz, server_side_price | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
 | 8 | 8 | graph-chokepoint | kyc_stepup_authz, hold_cap_and_authz, refund_idempotency_lock, webhook_signature, deeplink_tenant_check | 0 | 0 | 4 / 1 | 4 / 1 | not measured |
 | 8 | 8 | severity-replay | kyc_stepup_authz, webhook_signature, refund_idempotency_lock, hold_cap_and_authz, deeplink_tenant_check | 0 | 0 | 4 / 1 | 4 / 1 | not measured |
 | 8 | 8 | graph-replay | kyc_stepup_authz, webhook_signature, refund_idempotency_lock, hold_cap_and_authz, deeplink_tenant_check | 0 | 0 | 4 / 1 | 4 / 1 | not measured |
-| 8 | 7 | redradius-chain-whatif | webhook_signature, kyc_stepup_authz, refund_idempotency_lock, deeplink_tenant_check, server_side_price | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
+| 8 | 7 | redradius-chain-whatif | webhook_signature, refund_idempotency_lock, kyc_stepup_authz, deeplink_tenant_check, server_side_price | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
 | 8 | 8 | redradius-whatif | server_side_price, webhook_signature, promo_atomic_claim, refund_idempotency_lock, kyc_stepup_authz | locked_funds 1.000.000 | 0 | 3 / 1 | 3 / 1 | not measured |
 
 ## What the data shows
@@ -142,20 +142,20 @@ Ties count for every tied strategy. Realized VND = unauthorized_transfer + finan
 |---|---|---|---|
 | severity | 9/12 | 10/12 | graph-chokepoint (6), severity-replay (8), graph-replay (7), redradius-chain-whatif (4), redradius-whatif (2) |
 | graph-chokepoint | 6/12 | 12/12 | none |
-| severity-replay | 10/12 | 12/12 | none |
-| graph-replay | 9/12 | 12/12 | none |
-| redradius-chain-whatif | 12/12 | 10/12 | graph-chokepoint (3), severity-replay (3), graph-replay (3) |
-| redradius-whatif | 10/12 | 5/12 | severity (5), graph-chokepoint (6), severity-replay (9), graph-replay (8), redradius-chain-whatif (8) |
+| severity-replay | 9/12 | 12/12 | none |
+| graph-replay | 8/12 | 12/12 | none |
+| redradius-chain-whatif | 12/12 | 9/12 | graph-chokepoint (3), severity-replay (3), graph-replay (3) |
+| redradius-whatif | 9/12 | 5/12 | severity (5), graph-chokepoint (6), severity-replay (9), graph-replay (8), redradius-chain-whatif (8) |
 
 ### Matched evidence: chain-replay arms only
 
-severity-replay, graph-replay, redradius-chain-whatif rank with the same evidence channel (chained counterfactual re-execution with the evaluator's run_chain and oracle) and the same search, tie-break and stopping rule (main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id), so they differ only in objective. The number of chained evaluations still differs by arm, because each objective stops the greedy at a different point. This compares prioritisation objectives under one evidence policy; it is still not a hold-out test, since each arm has measured some of the sets it is scored on.
+severity-replay, graph-replay, redradius-chain-whatif rank with the same evidence channel (chained counterfactual re-execution with the evaluator's run_chain and oracle) and DIFFERENT search rules, so they differ in objective and in search: severity-replay: pre-FR-09 main chain_what_if greedy (kept by the replay arms): candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id; graph-replay: pre-FR-09 main chain_what_if greedy (kept by the replay arms): candidates in the ecosystem's declared control order; per sweep re-execute the chain for chosen+[c] for every remaining control; key (objective reduction per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; only a positive reduction qualifies; stop when none qualifies or the objective reaches zero after a pick; unpicked controls appended by effort, then id; redradius-chain-whatif: FR-09 chain_what_if: business-regression gate first (a control that breaks a legitimate operation is never ranked); then the Verified Exposure Ranking (greedy over observed-path realized VND, attributed per hop; key (reduction per effort point, reduction, own-class hops credited), earlier candidate keeps a tie), then Conditional Exposure Ranking picks not already taken; unpicked controls appended by effort, then id. The number of chained evaluations still differs by arm, because each objective stops the greedy at a different point. This compares prioritisation objectives under one evidence policy; it is still not a hold-out test, since each arm has measured some of the sets it is scored on.
 
 | Strategy | Lowest residual observed realized VND | Lowest residual conditional realized VND | Dominated in every category by |
 |---|---|---|---|
-| severity-replay | 10/12 | 12/12 | none |
-| graph-replay | 9/12 | 12/12 | none |
-| redradius-chain-whatif | 12/12 | 10/12 | severity-replay (3), graph-replay (3) |
+| severity-replay | 9/12 | 12/12 | none |
+| graph-replay | 8/12 | 12/12 | none |
+| redradius-chain-whatif | 12/12 | 9/12 | severity-replay (3), graph-replay (3) |
 
 ### Notes
 
@@ -170,8 +170,8 @@ severity-replay, graph-replay, redradius-chain-whatif rank with the same evidenc
 - Each control fixes exactly one seeded vulnerability, so the control set is small (9) and the budget sweep is coarse.
 - Ranking evidence differs by group and is quantified per arm (ranking_evidence). The static baselines rank on configuration plus the shared no-control findings. The chain-replay arms (severity-replay, graph-replay, redradius-chain-whatif) re-execute candidate control sets with the evaluator's own run_chain and oracle, so they have measured some of the exact sets they are later scored on (selection_pre_measured). Comparisons ACROSS groups compare workflows with different evidence costs, not objectives at equal information; only the matched-evidence table compares objectives under one evidence channel. Even there, a deterministic sandbox gives no independent hold-out: the evaluator re-measures sets the arms already measured. Whether sandbox measurements transfer to a real system is not tested.
 - The isolated RedRadius arm ranks on all registered primitives with no breach profile or trust model, so its ordering is the same for every scenario.
-- The RedRadius chain arm uses main's chain_what_if, which ranks by realized VND over observed AND modeled paths (FR-09 verified ranking is not on main). Its greedy optimises realized VND only, so locked funds, potential exposure and data exposure are not its objective.
-- Legitimate-flow pass rate needs the FR-11 business-regression gate, which is not on main: not measured. No control here is a fully validated recommendation.
+- The RedRadius chain arm uses main's chain_what_if (FR-09): its verified ranking (observed-path realized VND) first, then its conditional ranking (modeled-path realized VND). It optimises realized VND only, so locked funds, potential exposure and data exposure are not its objective. Its search rule differs from the replay arms', which keep the pre-FR-09 greedy.
+- Legitimate-flow pass rate is not measured: the benchmark does not run the FR-11 business-regression checks on each selection (only the RedRadius chain arm applies them, to rank). No control here is a fully validated recommendation.
 - The budget is a shared cap. Under the skip-and-continue rule some selections spend less than the cap; effort_spent is shown for every cell, so equal caps are not equal spend.
 - Routes are judged on the trust-model edges of the hops each run verified; they show which prerequisite sets were available, not which one an attacker used. The observed/conditional VND split follows the same route classes (chain.py's run-order attribution is used only for unverified hops, and for everything when routes are not measured); hops where the two attributions differ are listed (hop_class_differs_from_chain_attribution).
 - Static graph and severity-replay / graph-replay greedy orders are reasonable comparators with no optimality guarantee (the replay arms deliberately copy main's greedy rule, so they share its weaknesses, e.g. stopping when no single control reduces the objective); the whole-order budget rule can spend a leftover cap on a control with no relevance to the scenario.
