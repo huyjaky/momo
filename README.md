@@ -44,7 +44,14 @@ verified control ranking. The rationale and competitive research are in
   blocks an early hop is credited for the downstream hops that then become unreachable.
   The **Verified Exposure Ranking** (default) counts observed-path hops only; the
   **Conditional Exposure Ranking** counts hops reached through a modeled edge and names the
-  assumption IDs (`A-<primitive>`) it rests on. The two are never summed.
+  assumption IDs (`A-<primitive>`) it rests on. The two are never summed. Only
+  oracle-verified hops carry money. A hop with no oracle verdict (run failed, no invariant,
+  no executable primitive, or it needs a grant only such a hop gives) is `unverified`, and
+  every figure of that chain is then shown as `unverified`, never as zero. Blocked,
+  unreachable and a zero residual hold "within the tested model, scope and budget" only.
+  API change: the what-if's `greedy`, `realized_vnd` and `realized_removed_vnd` fields are
+  replaced by `verified_ranking` / `conditional_ranking`, `verified_realized_vnd` /
+  `conditional_realized_vnd` (plus `evidence`, `unverified_hops`) and `removed_vnd`.
 - **LLM chain planner** (`minired/chain_planner.py`): an optional LLM proposes the chain's
   hop order (AI generates); the oracle still verifies each hop and capabilities are granted
   only on a verified hop (code decides). Falls back to the deterministic planner with no

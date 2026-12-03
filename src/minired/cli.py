@@ -90,7 +90,7 @@ def chain(
     """Chained cross-system assessment: propagate one compromise, verify each hop."""
     import asyncio
 
-    from .chain import run_chain_from_profile
+    from .chain import SCOPE_CAVEAT, run_chain_from_profile
     from .financial import fmt_vnd
 
     rep = asyncio.run(run_chain_from_profile(Path(root) / profile, Path(root) / ecosystem,
@@ -105,9 +105,12 @@ def chain(
         flag = " [modeled path]" if h.depends_on_modeled else ""
         by = f"  <- {', '.join(h.enabled_by)}" if h.enabled_by else ""
         gr = f"  grants {', '.join(h.granted)}" if h.granted else ""
-        typer.echo(f"  [{h.status:11}] {h.playbook} {h.boundary}{by}{gr}{flag}")
-    typer.echo(f"observed-path impact: {money(rep.observed_impact.totals_vnd)}")
-    typer.echo(f"modeled-path impact:  {money(rep.modeled_impact.totals_vnd)}  (assumed propagation)")
+        why = f"  ({h.reason})" if h.reason else ""
+        typer.echo(f"  [{h.status:11}] {h.playbook} {h.boundary}{by}{gr}{flag}{why}")
+    lower = "  [lower bound: unverified hops]" if rep.unverified_hops else ""
+    typer.echo(f"observed-path impact: {money(rep.observed_impact.totals_vnd)}{lower}")
+    typer.echo(f"modeled-path impact:  {money(rep.modeled_impact.totals_vnd)}  (assumed propagation){lower}")
+    typer.echo(f"blocked / unreachable hold {SCOPE_CAVEAT} only")
     for cat, names in rep.affected.items():
         typer.echo(f"affected {cat}: {', '.join(names)}")
 
@@ -126,15 +129,22 @@ def chain_whatif(
     """Verified and conditional remediation rankings on the chained scenario (cascade- and effort-aware)."""
     import asyncio
 
-    from .chain import chain_what_if
+    from .chain import SCOPE_CAVEAT, chain_what_if
     from .financial import fmt_vnd
 
     rep = asyncio.run(chain_what_if(Path(root) / profile, Path(root) / ecosystem))
+
+    def fig(e: dict, key: str) -> str:
+        # AC-EV-03: with insufficient evidence a figure is "unverified", never a bare zero.
+        if e["evidence"] == "unverified":
+            return f"unverified (>= {fmt_vnd(e[key])}; no evidence for {', '.join(e['unverified_hops'])})"
+        return fmt_vnd(e[key])
+
     b = rep.baseline
     typer.echo(f"Breach: {rep.breach_id}")
     typer.echo(f"Baseline: {b['verified_hops']} verified hops | verified (observed-path) realized "
-               f"{fmt_vnd(b['verified_realized_vnd'])} | conditional (modeled-path) realized "
-               f"{fmt_vnd(b['conditional_realized_vnd'])}  [never summed]")
+               f"{fig(b, 'verified_realized_vnd')} | conditional (modeled-path) realized "
+               f"{fig(b, 'conditional_realized_vnd')}  [never summed]")
     for title, steps in (("Verified Exposure Ranking (default, observed paths only):", rep.verified_ranking),
                          ("Conditional Exposure Ranking (modeled paths; holds only if the assumptions hold):",
                           rep.conditional_ranking)):
@@ -150,9 +160,9 @@ def chain_whatif(
     for aid, a in rep.assumptions.items():
         typer.echo(f"  {aid}: {a['rationale']} (affects {', '.join(a['affects'])})")
     r = rep.residual_all
-    typer.echo(f"Residual with all controls: verified {fmt_vnd(r['verified_realized_vnd'])}, "
-               f"conditional {fmt_vnd(r['conditional_realized_vnd'])}, {r['verified_hops']} verified hops "
-               "(within the tested model and scope)")
+    typer.echo(f"Residual with all controls: verified {fig(r, 'verified_realized_vnd')}, "
+               f"conditional {fig(r, 'conditional_realized_vnd')}, {r['verified_hops']} verified hops "
+               f"({SCOPE_CAVEAT})")
 
     out = Path(root) / "artifacts" / "chain"
     out.mkdir(parents=True, exist_ok=True)

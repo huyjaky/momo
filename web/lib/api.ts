@@ -62,6 +62,15 @@ export function fmtVnd(amount: number): string {
   return amount.toLocaleString("vi-VN") + " ₫";
 }
 
+/** An exposure figure that may lack evidence: "unverified" (with the floor), never a bare zero. */
+export function fmtExposure(amount: number, unverifiedHops: string[]): string {
+  if (unverifiedHops.length === 0) return fmtVnd(amount);
+  return amount > 0 ? `≥ ${fmtVnd(amount)} · unverified` : "unverified";
+}
+
+/** Blocked / unreachable / a zero residual are claims bounded by this, never absolute. */
+export const SCOPE_CAVEAT = "within the tested model, scope and budget";
+
 export const IMPACT_LABEL: Record<ImpactKind, string> = {
   unauthorized_transfer: "Unauthorized transfer",
   financial_loss: "Financial loss",
@@ -179,7 +188,8 @@ export interface WhatIfReport {
 }
 
 // ── cross-system chained assessment ──────────────────────────────────────────
-export type HopStatus = "verified" | "blocked" | "unreachable" | string;
+// "unverified" = insufficient evidence (no oracle verdict); never counted, never read as zero.
+export type HopStatus = "verified" | "blocked" | "unverified" | "unreachable" | string;
 
 export interface HopResult {
   playbook: string;
@@ -192,6 +202,7 @@ export interface HopResult {
   grant_basis: string;
   depends_on_modeled: boolean;
   assumptions: string[]; // modeled-edge assumption IDs this hop relies on
+  reason: string; // why a hop is unverified
   impact: FinancialImpact;
   proposed_by: string; // "llm" | "deterministic"
   hypothesis: string;
@@ -209,6 +220,7 @@ export interface ChainReport {
   boundaries_crossed: string[];
   affected: Record<string, string[]>;
   assumptions: Record<string, Assumption>;
+  unverified_hops: string[]; // non-empty => every exposure figure is a lower bound
   planner: string;
   notes: string[];
 }
@@ -227,6 +239,8 @@ export interface ControlStep {
   hops_blocked: string[];
   assumptions: string[];
   residual: {
+    evidence: "complete" | "unverified";
+    unverified_hops: string[];
     verified_hops: number;
     observed_vnd: Record<string, number>;
     modeled_vnd: Record<string, number>;

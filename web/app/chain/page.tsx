@@ -7,6 +7,8 @@ import {
   runChain,
   runChainWhatIf,
   fmtVnd,
+  fmtExposure,
+  SCOPE_CAVEAT,
   type ChainPlanner,
   type ChainProfile,
   type ChainReport,
@@ -32,6 +34,12 @@ const HOP: Record<HopStatus, { node: string; code: string; label: string; chip: 
     code: "text-fg-muted",
     label: "text-sig-green",
     chip: "border-sig-green/40 bg-sig-green/12 text-sig-green",
+  },
+  unverified: {
+    node: "border-sig-amber bg-ink-850 border-dashed",
+    code: "text-fg-muted",
+    label: "text-sig-amber",
+    chip: "border-dashed border-sig-amber/50 bg-sig-amber/8 text-sig-amber",
   },
   unreachable: {
     node: "border-line-2 bg-ink-850",
@@ -76,6 +84,13 @@ function HopRow({ h, pivot, last }: { h: HopResult; pivot: string | null; last: 
           <span
             key={h.status}
             className={`flap inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wide ${t.chip}`}
+            title={
+              h.status === "blocked" || h.status === "unreachable"
+                ? `${h.status} ${SCOPE_CAVEAT} only`
+                : h.status === "unverified"
+                  ? "insufficient evidence: no oracle verdict, not counted, not zero"
+                  : undefined
+            }
           >
             {h.status}
           </span>
@@ -123,6 +138,9 @@ function HopRow({ h, pivot, last }: { h: HopResult; pivot: string | null; last: 
             ) : null}
           </div>
         )}
+        {h.status === "unverified" && h.reason ? (
+          <p className="mt-2 text-[12px] text-sig-amber/90">insufficient evidence · {h.reason}</p>
+        ) : null}
         {h.proposed_by === "llm" && h.hypothesis ? (
           <p className="mt-2 flex items-start gap-1.5 text-[12px] italic text-iris-300/90">
             <Sparkle size={12} weight="fill" className="mt-0.5 shrink-0" />
@@ -349,13 +367,17 @@ export default function ChainPage() {
                 tone="text-fg"
               />
               <SummaryCell
-                value={fmtVnd(observedRealized)}
+                value={fmtExposure(observedRealized, report.unverified_hops)}
                 label="verified money reachable"
-                sub="observed paths only"
+                sub={
+                  report.unverified_hops.length
+                    ? `observed paths only · no evidence for ${report.unverified_hops.join(", ")}`
+                    : "observed paths only"
+                }
                 tone="text-sig-amber"
               />
               <SummaryCell
-                value={fmtVnd(modeledRealized)}
+                value={fmtExposure(modeledRealized, report.unverified_hops)}
                 label="conditional money reachable"
                 sub={`modeled paths · ${Object.keys(report.assumptions ?? {}).length} assumption(s) · not added to verified`}
                 tone="text-fg-muted"
@@ -380,6 +402,10 @@ export default function ChainPage() {
                     <HopRow key={h.playbook} h={h} pivot={pivot} last={i === report.hops.length - 1} />
                   ))}
                 </ol>
+                <p className="border-t border-line px-4 py-3 text-[12px] leading-relaxed text-fg-dim">
+                  Blocked / unreachable hold {SCOPE_CAVEAT} only. Unverified means insufficient evidence: the hop is
+                  not counted, and is not read as zero exposure.
+                </p>
               </section>
 
               <div className="flex flex-col gap-6">
@@ -422,22 +448,23 @@ export default function ChainPage() {
                   <div className="flex flex-wrap items-stretch divide-y divide-line border-b border-line sm:divide-x sm:divide-y-0">
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-sig-amber">
-                        {fmtVnd(whatif.baseline.verified_realized_vnd)}
+                        {fmtExposure(whatif.baseline.verified_realized_vnd, whatif.baseline.unverified_hops)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">baseline verified exposure (observed paths)</div>
                     </div>
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-fg-muted">
-                        {fmtVnd(whatif.baseline.conditional_realized_vnd)}
+                        {fmtExposure(whatif.baseline.conditional_realized_vnd, whatif.baseline.unverified_hops)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">baseline conditional exposure (modeled paths)</div>
                     </div>
                     <div className="px-5 py-4">
                       <div className="tnum text-2xl font-semibold text-sig-green">
-                        {fmtVnd(whatif.residual_all.verified_realized_vnd)} / {fmtVnd(whatif.residual_all.conditional_realized_vnd)}
+                        {fmtExposure(whatif.residual_all.verified_realized_vnd, whatif.residual_all.unverified_hops)} /{" "}
+                        {fmtExposure(whatif.residual_all.conditional_realized_vnd, whatif.residual_all.unverified_hops)}
                       </div>
                       <div className="mt-1 text-[12px] text-fg-dim">
-                        residual verified / conditional, all controls · within the tested model and scope
+                        residual verified / conditional, all controls · {SCOPE_CAVEAT}
                       </div>
                     </div>
                   </div>

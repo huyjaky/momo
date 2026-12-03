@@ -13,13 +13,18 @@ import httpx
 import pytest
 
 from dashboard.app import app as dash_app
+from minired.attacks import ATTACKS
 from minired.chain import (
+    BLOCKED,
+    SCOPE_CAVEAT,
     UNREACHABLE,
+    UNVERIFIED,
     VERIFIED,
     chain_what_if,
     run_chain,
     run_chain_from_profile,
 )
+from minired.ecosystem import Ecosystem, PrimitiveEdge
 from minired.chain_planner import DeterministicChainPlanner, LLMChainPlanner
 from minired.ecosystem import load_ecosystem
 from sandbox_target.app import controls as control_plane
@@ -124,6 +129,151 @@ async def test_assumptions_trace_to_affected_paths():
     for h in after.hops:
         if h.status == VERIFIED:
             assert h.assumptions == hops[h.playbook].assumptions, "same classification after a control"
+
+
+@pytest.mark.asyncio
+async def test_whatif_steps_use_the_baseline_classification():
+    """AC-EV-02: every control set measured by either ranking classifies each verified hop
+    (observed vs modeled, and its assumption IDs) exactly as the baseline does, and every
+    assumption a conditional step cites is listed, with the paths it affects."""
+    rep = await chain_what_if(JUNIOR, ECO)
+    base = {h.playbook: h for h in (await run_chain_from_profile(JUNIOR, ECO)).hops}
+    assert rep.assumptions == (await run_chain_from_profile(JUNIOR, ECO)).assumptions
+    for ranking in (rep.verified_ranking, rep.conditional_ranking):
+        chosen: list[str] = []
+        for s in ranking:
+            chosen.append(s.control)
+            after = await run_chain_from_profile(JUNIOR, ECO, control_ids=list(chosen))
+            for h in after.hops:
+                if h.status == VERIFIED:
+                    assert h.assumptions == base[h.playbook].assumptions, (chosen, h.playbook)
+                    assert h.depends_on_modeled == base[h.playbook].depends_on_modeled
+            for aid in s.assumptions:
+                assert aid in rep.assumptions
+                assert set(s.hops_blocked) & set(rep.assumptions[aid]["affects"])
+
+
+def _boom(exc):
+    async def run(proxy):
+        raise exc
+    return run
+
+
+@pytest.mark.asyncio
+async def test_failed_primitive_is_unverified_not_blocked(monkeypatch):
+    """AC-EV-03: a hop whose run fails has no oracle verdict, so it is 'unverified' (not
+    blocked), and the hops that needed its grants are 'unverified' too (not unreachable)."""
+    monkeypatch.setitem(ATTACKS, "P7", _boom(httpx.ReadTimeout("budget exhausted")))
+    rep = await run_chain_from_profile(JUNIOR, ECO)
+    status = {h.playbook: h.status for h in rep.hops}
+    assert status["P7"] == UNVERIFIED and "ReadTimeout" in next(h.reason for h in rep.hops if h.playbook == "P7")
+    for pb in ("P1", "P3", "P4", "P5", "P9"):          # all downstream of P7's grants
+        assert status[pb] == UNVERIFIED, pb
+        assert "P7" in next(h.reason for h in rep.hops if h.playbook == pb) or pb == "P3"
+    assert BLOCKED not in status.values() and UNREACHABLE not in status.values()
+    assert rep.unverified_hops == ["P1", "P3", "P4", "P5", "P7", "P9"]
+    assert any("lower bound" in n for n in rep.notes)
+    assert control_plane.active() == []
+
+
+@pytest.mark.asyncio
+async def test_insufficient_evidence_is_unverified_never_zero(monkeypatch, tmp_path):
+    """AC-EV-03: with the modeled pivot unverified, conditional money is 0 VND only for lack of
+    evidence. The what-if marks the figure 'unverified' and the CLI never prints it as zero."""
+    monkeypatch.setitem(ATTACKS, "P7", _boom(RuntimeError("sandbox error")))
+    rep = await chain_what_if(JUNIOR, ECO)
+    for e in (rep.baseline, rep.residual_all):
+        assert e["evidence"] == "unverified" and "P7" in e["unverified_hops"]
+    assert rep.baseline["conditional_realized_vnd"] == 0       # nothing was verified ...
+    assert rep.conditional_ranking == []                       # ... so nothing is credited
+    assert [s.control for s in rep.verified_ranking] == ["server_side_price"]
+
+
+def test_cli_prints_unverified_never_zero(monkeypatch, tmp_path):
+    """AC-EV-03 (CLI): the conditional figure with no evidence prints as 'unverified'."""
+    from typer.testing import CliRunner
+
+    from minired.cli import app as cli_app
+
+    monkeypatch.setitem(ATTACKS, "P7", _boom(RuntimeError("sandbox error")))
+    (tmp_path / "config").symlink_to(ROOT / "config")
+    res = CliRunner().invoke(cli_app, ["chain-whatif", "config/breach_profiles/junior_miniapp_dev.example.yaml",
+                                       "--root", str(tmp_path)])
+    assert res.exit_code == 0, res.output
+    baseline_line = next(line for line in res.output.splitlines() if line.startswith("Baseline:"))
+    assert "conditional (modeled-path) realized unverified" in baseline_line, baseline_line
+    assert "realized 0 " not in baseline_line
+
+
+@pytest.mark.asyncio
+async def test_hop_without_evidence_source_is_unverified():
+    """AC-EV-03: a modeled hop with no executable primitive, and one with no oracle invariant,
+    yield 'unverified' (with a reason), never a silent omission or a 'blocked' verdict."""
+    eco = Ecosystem(primitives=[
+        PrimitiveEdge(id="P6", requires=["miniapp:write"]),
+        PrimitiveEdge(id="PX", requires=["miniapp:write"], grants=["x:cap"]),   # no primitive
+        PrimitiveEdge(id="P1", requires=["x:cap"]),                            # needs PX's grant
+    ])
+    rep = await run_chain(eco, ["miniapp:read", "miniapp:write"], breach_id="bp")
+    hops = {h.playbook: h for h in rep.hops}
+    assert hops["P6"].status == VERIFIED
+    assert hops["PX"].status == UNVERIFIED and "no executable primitive" in hops["PX"].reason
+    assert hops["P1"].status == UNVERIFIED and "PX" in hops["P1"].reason
+
+    from minired import chain as chain_mod
+
+    real = chain_mod._targets
+    chain_mod._targets = lambda: {**real(), "P6": []}
+    try:
+        rep = await run_chain(eco, ["miniapp:read", "miniapp:write"], breach_id="bp")
+    finally:
+        chain_mod._targets = real
+    p6 = next(h for h in rep.hops if h.playbook == "P6")
+    assert p6.status == UNVERIFIED and "invariant" in p6.reason
+    assert rep.observed_impact.totals_vnd.get("financial_loss", 0) == 0
+    assert control_plane.active() == []
+
+
+@pytest.mark.asyncio
+async def test_blocked_and_zero_residual_are_scoped_claims():
+    """AC-EV-03: blocked / unreachable and a zero residual are stated only 'within the tested
+    model, scope and budget'."""
+    assert SCOPE_CAVEAT == "within the tested model, scope and budget"
+    gated = await run_chain_from_profile(JUNIOR, ECO, control_ids=["deeplink_tenant_check"])
+    assert any(h.status == BLOCKED for h in gated.hops)
+    assert any(SCOPE_CAVEAT in n for n in gated.notes)
+    rep = await chain_what_if(JUNIOR, ECO)
+    assert rep.residual_all["evidence"] == "complete"
+    assert any(SCOPE_CAVEAT in n for n in rep.notes)
+
+
+@pytest.mark.asyncio
+async def test_api_never_sums_observed_and_modeled():
+    """AC-FR09-HEADLINE: neither the API JSON nor the CLI carries observed + modeled as one
+    figure. The baseline verified and conditional amounts are 999,999 and 749,999 VND, so
+    their sum (1,749,998) must appear nowhere."""
+    summed = 999_999 + 749_999
+    async with _dash() as c:
+        run = await c.post("/api/chain/run", json={"profile": "config/breach_profiles/junior_miniapp_dev.example.yaml"})
+        wif = await c.post("/api/chain/whatif", json={"profile": "config/breach_profiles/junior_miniapp_dev.example.yaml"})
+    for r in (run, wif):
+        assert r.status_code == 200, r.text
+        assert str(summed) not in r.text and '"realized_vnd"' not in r.text
+
+
+def test_cli_never_sums_observed_and_modeled(tmp_path):
+    """AC-FR09-HEADLINE (CLI): the 1,749,998 VND sum is printed by neither chain command."""
+    from typer.testing import CliRunner
+
+    from minired.cli import app as cli_app
+
+    summed = 999_999 + 749_999
+    (tmp_path / "config").symlink_to(ROOT / "config")
+    for cmd in ("chain", "chain-whatif"):
+        res = CliRunner().invoke(cli_app, [cmd, "config/breach_profiles/junior_miniapp_dev.example.yaml",
+                                           "--root", str(tmp_path)])
+        assert res.exit_code == 0, res.output
+        assert "1.749.998" not in res.output and "1,749,998" not in res.output and str(summed) not in res.output
 
 
 def test_cli_chain_whatif_prints_both_rankings(tmp_path):

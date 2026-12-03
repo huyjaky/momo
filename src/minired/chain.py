@@ -46,6 +46,11 @@ _REGISTRY = _ROOT / "config" / "playbooks" / "registry.yaml"
 VERIFIED = "verified"        # reachable, executed, oracle CONFIRMED
 BLOCKED = "blocked"          # reachable, executed, oracle did NOT confirm (a control stopped it)
 UNREACHABLE = "unreachable"  # required capabilities were never obtained
+UNVERIFIED = "unverified"    # insufficient evidence: no oracle verdict (error, no invariant,
+                             # no executable primitive) or it needs a capability only such a hop grants
+
+# A blocked / unreachable hop or a zero residual is never an absolute claim (AC-EV-03).
+SCOPE_CAVEAT = "within the tested model, scope and budget"
 
 
 def assumption_id(primitive_id: str) -> str:
@@ -74,6 +79,7 @@ class HopResult(BaseModel):
     grant_basis: str = "observed"
     depends_on_modeled: bool = False
     assumptions: list[str] = Field(default_factory=list)  # modeled-edge assumption IDs this hop relies on
+    reason: str = ""                              # why a hop is UNVERIFIED (insufficient evidence)
     impact: FinancialImpact = Field(default_factory=FinancialImpact)
     proposed_by: str = "deterministic"            # who chose this hop: "llm" | "deterministic"
     hypothesis: str = ""                          # the planner's one-line reason for the hop
@@ -91,6 +97,9 @@ class ChainReport(BaseModel):
     # assumption ID -> {edge, rationale, grants, affects}: every modeled propagation edge that
     # was actually used, and the hops whose reachability depends on it (FR-09 / AC-EV-02).
     assumptions: dict[str, dict] = Field(default_factory=dict)
+    # Hops with insufficient evidence (AC-EV-03). When non-empty, every exposure figure of this
+    # chain is a lower bound and is reported as "unverified", never as zero.
+    unverified_hops: list[str] = Field(default_factory=list)
     planner: str = "deterministic"               # which planner drove hop selection
     notes: list[str] = Field(default_factory=list)
 
@@ -133,7 +142,7 @@ async def run_chain(
     # capability -> assumption IDs in its provenance (empty set = observed all the way)
     cap_assumptions: dict[str, set[str]] = {c: set() for c in caps}
     assumption_meta: dict[str, dict] = {}
-    remaining = {p.id: p for p in ecosystem.primitives if p.id in ATTACKS}
+    remaining = {p.id: p for p in ecosystem.primitives}
     hops: list[HopResult] = []
     obs_items, mod_items = [], []
     step = 0
@@ -141,7 +150,7 @@ async def run_chain(
     with control_plane.applied(list(control_ids) if control_ids is not None else control_plane.active()):
         reset_state()
         while True:
-            frontier = [p for p in remaining.values() if set(p.requires) <= caps]
+            frontier = [p for p in remaining.values() if set(p.requires) <= caps and p.id in ATTACKS]
             if not frontier:
                 break
             # AI generates: the planner picks ONE hop from the reachable frontier (and why).
@@ -154,23 +163,35 @@ async def run_chain(
                         if h.status == VERIFIED and set(h.granted) & set(needed)]
             hop_assumptions = set().union(*(cap_assumptions.get(c, set()) for c in edge.requires))
             depends_modeled = bool(hop_assumptions)
-            # code decides: the deterministic oracle verifies the hop.
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
-                                         base_url="http://sandbox", timeout=10) as client:
-                proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
-                confirmed, violated, impact = await _run_primitive(edge.id, proxy, targets.get(edge.id, []))
+            # code decides: the deterministic oracle verifies the hop. No verdict (no invariant
+            # to check, or the run failed / ran out of budget) is insufficient evidence.
+            invs = targets.get(edge.id, [])
+            status, reason, violated, impact = UNVERIFIED, "", [], FinancialImpact()
+            if not invs:
+                reason = "no oracle invariant targeted by this primitive"
+            else:
+                try:
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                                 base_url="http://sandbox", timeout=10) as client:
+                        proxy = _ResetlessProxy(client, f"CHAIN-{uuid.uuid4().hex[:6]}", {"sandbox"})
+                        confirmed, violated, impact = await _run_primitive(edge.id, proxy, invs)
+                    status = VERIFIED if confirmed else BLOCKED
+                except Exception as exc:  # noqa: BLE001 - any failure means no verdict, not "blocked"
+                    reason = f"primitive run failed: {type(exc).__name__}: {exc}"
+            confirmed = status == VERIFIED
             granted = list(edge.grants) if confirmed else []
             hops.append(HopResult(
-                playbook=edge.id, boundary=edge.boundary,
-                status=VERIFIED if confirmed else BLOCKED,
+                playbook=edge.id, boundary=edge.boundary, status=status,
                 invariants_violated=violated, requires=list(edge.requires),
                 enabled_by=sorted(enablers), granted=granted,
                 grant_basis=edge.grant_basis, depends_on_modeled=depends_modeled,
-                assumptions=sorted(hop_assumptions), impact=impact, proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
+                assumptions=sorted(hop_assumptions), reason=reason, impact=impact,
+                proposed_by=choice.proposed_by, hypothesis=choice.hypothesis,
                 order=step,
             ))
-            bucket = mod_items if depends_modeled else obs_items
-            bucket += prefixed(impact, edge.id)
+            if confirmed:  # only oracle-verified money enters an exposure figure
+                bucket = mod_items if depends_modeled else obs_items
+                bucket += prefixed(impact, edge.id)
             for aid in hop_assumptions:
                 assumption_meta[aid]["affects"].append(edge.id)
             if confirmed:
@@ -187,12 +208,32 @@ async def run_chain(
                         cap_assumptions[cap] = set(provenance)
                 caps |= set(edge.grants)
 
+    # Insufficient evidence propagates: a hop with no executable primitive, or one that needs a
+    # capability only an unverified hop would grant, is UNVERIFIED rather than unreachable.
+    pending = {c for h in hops if h.status == UNVERIFIED for c in ecosystem.by_id(h.playbook).grants} - caps
+    changed = True
+    while changed:
+        changed = False
+        for pid, edge in list(remaining.items()):
+            reqs = set(edge.requires)
+            if not reqs <= caps | pending:
+                continue
+            via = sorted(h.playbook for h in hops if h.status == UNVERIFIED
+                         and set(ecosystem.by_id(h.playbook).grants) & (reqs - caps))
+            reason = (f"depends on unverified hop(s) {', '.join(via)}" if reqs - caps
+                      else "no executable primitive for this hop")
+            hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNVERIFIED,
+                                  requires=list(edge.requires), grant_basis=edge.grant_basis,
+                                  reason=reason))
+            pending |= set(edge.grants) - caps
+            del remaining[pid]
+            changed = True
     for pid, edge in remaining.items():
         hops.append(HopResult(playbook=pid, boundary=edge.boundary, status=UNREACHABLE,
                               requires=list(edge.requires)))
     # Verified/blocked hops keep their execution order (the path the planner drove);
     # unreachable hops trail, by id.
-    hops.sort(key=lambda h: ({VERIFIED: 0, BLOCKED: 1, UNREACHABLE: 2}[h.status],
+    hops.sort(key=lambda h: ({VERIFIED: 0, BLOCKED: 1, UNVERIFIED: 2, UNREACHABLE: 3}[h.status],
                              h.order or 999, h.playbook))
 
     observed, modeled = summarize(obs_items), summarize(mod_items)
@@ -206,7 +247,13 @@ async def run_chain(
         "A hop is verified by the deterministic Policy Oracle; only a verified hop propagates "
         "its capabilities to later hops.",
         "Impact kinds are reported separately and never summed into one loss figure.",
+        "Only oracle-verified hops contribute money. Blocked or unreachable means "
+        f"{SCOPE_CAVEAT} only, not that the path is impossible.",
     ]
+    unverified = sorted(h.playbook for h in hops if h.status == UNVERIFIED)
+    if unverified:
+        notes.append(f"Insufficient evidence for {', '.join(unverified)} (status unverified): "
+                     "every exposure figure of this chain is a lower bound, not a complete total.")
     if any(h.depends_on_modeled for h in hops):
         notes.append("Modeled-path hops rely on an assumed propagation edge from the ecosystem "
                      "model (grant_basis: modeled); their exploitation is still oracle-verified, "
@@ -221,6 +268,7 @@ async def run_chain(
         boundaries_crossed=sorted({h.boundary for h in hops if h.status == VERIFIED and h.boundary}),
         affected={k: sorted(v) for k, v in sorted(affected.items())},
         assumptions={k: {**v, "affects": sorted(v["affects"])} for k, v in sorted(assumption_meta.items())},
+        unverified_hops=unverified,
         planner=chooser.name,
         notes=notes,
     )
@@ -241,8 +289,13 @@ def _conditional_vnd(rep: "ChainReport") -> int:
 
 def _exposure(rep: "ChainReport") -> dict:
     """Compact exposure vector for reporting a control's effect. Verified (observed-path) and
-    conditional (modeled-path) figures are kept apart and never summed (FR-09)."""
+    conditional (modeled-path) figures are kept apart and never summed (FR-09).
+
+    ``evidence`` is ``"complete"`` or ``"unverified"`` (AC-EV-03): with any unverified hop the
+    VND figures are lower bounds, and a figure of 0 must be shown as unverified, not zero."""
     return {
+        "evidence": "unverified" if rep.unverified_hops else "complete",
+        "unverified_hops": list(rep.unverified_hops),
         "verified_hops": len(rep.verified),
         "observed_vnd": {k: v for k, v in rep.observed_impact.totals_vnd.items() if v},
         "modeled_vnd": {k: v for k, v in rep.modeled_impact.totals_vnd.items() if v},
@@ -284,6 +337,8 @@ async def _greedy(chain, base: "ChainReport", all_controls: list[str], eco: Ecos
         best = None
         for c in (c for c in all_controls if c not in chosen):
             rep = await chain(chosen + [c])
+            if set(rep.unverified_hops) - set(prev.unverified_hops):
+                continue  # exposure that vanished for lack of evidence is not credited to a control
             removed = metric(prev) - metric(rep)
             key = (removed / max(1, eco.effort(c)), removed, len(prev.verified) - len(rep.verified))
             if removed > 0 and (best is None or key > best[0]):
@@ -346,6 +401,8 @@ async def chain_what_if(
             "Observed and modeled figures are reported apart and never summed into one total.",
             "Each step is re-measured by re-executing the whole chain from a reset state (so "
             "cascades count); this is a greedy order within the tested model, not a global optimum.",
+            f"A residual of 0 or a blocked hop holds {SCOPE_CAVEAT} only; with unverified hops "
+            "(evidence: unverified) the figures are lower bounds and are not reported as zero.",
             "Effort points (S=1, M=2, L=3) come from the ecosystem model and never change a verdict.",
         ],
     )
