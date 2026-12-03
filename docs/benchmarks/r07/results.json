@@ -1,9 +1,9 @@
 {
   "benchmark": "R0.7 control-prioritisation business-value benchmark",
   "status": "pilot",
-  "run_id": "R07-4753798aad9f-20261203T092224Z",
-  "generated_at": "2026-12-03T09:22:24.890883+00:00",
-  "code_commit": "99d6324e5e2e856f1e82b22ec80061466481fb3f",
+  "run_id": "R07-67c962d3cb1a-20261203T094134Z",
+  "generated_at": "2026-12-03T09:41:34.029955+00:00",
+  "code_commit": "8ecee154ec94f56e019b82f17e15ba0865372842",
   "config": {
     "id": "R07-pilot",
     "ecosystem": "config/ecosystem/superapp.yaml",
@@ -23,11 +23,13 @@
     "strategies": [
       "severity",
       "graph-chokepoint",
+      "severity-replay",
+      "graph-replay",
       "redradius-chain-whatif",
       "redradius-whatif"
     ]
   },
-  "config_hash": "4753798aad9f",
+  "config_hash": "67c962d3cb1a",
   "budget_caps": [
     1,
     2,
@@ -63,16 +65,20 @@
     "initial_state": "sandbox reset once per chain run; no control enabled except the selection",
     "shared_assessment": "one no-control chain run per scenario; its verified hops are given to every strategy as findings (common scenario evidence). Its primitive executions are reported once per scenario, not per arm.",
     "adjudication_policy": "the evaluator scores every arm's selection with the same chain re-execution, playbook registry invariant targets (config/playbooks/registry.yaml), Policy Oracle verdicts and the registered financial impact extractors. This is the shared evidence policy; whether a strategy also uses it to RANK is declared per arm in inputs.sandbox_replay and inputs.evaluator_overlap.",
-    "isolation": "strategies run serially; each ranks on a deep copy of the scenario context, and the budget rule and evaluator use the harness's own copy",
+    "isolation": "one benchmark run per process at a time (an overlapping run is rejected, because the sandbox and control plane are process-global; other in-process entry points such as the CLI what-if or dashboard must not run alongside); strategies run serially; each ranks on a deep copy of the scenario context, and the budget rule and evaluator use the harness's own copy",
+    "evidence_groups": "static: no sandbox runs to rank. chain-replay: re-executes the scenario's chain for candidate control sets with the evaluator's own run_chain and oracle (severity-replay, graph-replay and redradius-chain-whatif share this channel and differ only in objective). isolated-replay: re-executes primitives one by one, outside the chain.",
     "stochastic_components": "none: deterministic chain planner, no LLM, no random seed used"
   },
   "metric_definitions": {
     "residual.observed_vnd": "per impact category, from hops that need no modeled propagation edge",
     "residual.conditional_vnd": "per impact category, from hops that depend on a modeled (assumed) propagation edge; reported separately, never summed",
     "residual.*_data_exposure_items": "count of cross-tenant data exposures (no VND amount)",
-    "verified_paths": "attack paths in the run: sequences of verified hops from an entry hop (needs only the profile's capabilities) along enabled_by links, ending at any verified hop; classed conditional if any hop on it depends on, or any earlier hop grants through, a modeled edge",
-    "paths_blocked": "verified paths with no controls that are not verified paths with the selection, per evidence class (two routes into one hop count twice)",
-    "hops_blocked": "hops verified with no controls that are not verified with the selection, per evidence class (a hop-level proxy, not a path count)",
+    "verified_paths": "capability-complete routes in the run. A route to hop T is a minimal, acyclic set of verified provider hops that together with the start capabilities supply EVERY capability T requires (AND); alternative providers (OR) give separate routes. Built from the trust-model edges of verified hops, not from execution order. Conditional if any provider in the route grants through a modeled edge, judged per route. Key T<-A+B. 'not measured' if enumeration exceeds MAX_ROUTES",
+    "paths_blocked": "routes verified with no controls whose own prerequisite set (target or a provider) is no longer fully verified with the selection, per evidence class; another route to the same hop may remain",
+    "hops_blocked": "hops verified with no controls that are not verified with the selection, per evidence class (a hop is observed if at least one observed route reaches it)",
+    "hop_class_differs_from_chain_attribution": "verified hops whose route-based class differs from chain.py's run-order classification, which decides the observed/conditional VND split",
+    "selection_pre_measured": "the arm executed this exact control set as a chained counterfactual while ranking (so it ranked on the evaluator's own measurement of it)",
+    "ranking_evidence": "per arm: primitive executions, chained counterfactual evaluations, distinct chained control sets measured, and cells whose selection was pre-measured",
     "budget_cap / effort_spent / unspent": "the shared cap, the effort the selection actually uses, and the difference",
     "re_executions": "primitive executions against the sandbox the strategy made to rank",
     "assessment_seconds": "wall-clock time of the strategy's ranking step (machine-dependent)",
@@ -186,16 +192,18 @@
           ]
         },
         "verified_paths": {
+          "P1<-P7": "conditional",
+          "P2<-P8": "conditional",
+          "P3<-P4+P7": "conditional",
+          "P4<-P7": "conditional",
+          "P5<-P7": "conditional",
           "P6": "observed",
           "P7": "observed",
-          "P7>P1": "conditional",
-          "P7>P4": "conditional",
-          "P7>P4>P3": "conditional",
-          "P7>P5": "conditional",
-          "P7>P9": "conditional",
           "P8": "observed",
-          "P8>P2": "conditional"
-        }
+          "P9<-P7": "conditional"
+        },
+        "hop_class_basis": "routes",
+        "hop_class_differs_from_chain_attribution": []
       },
       "all_controls": {
         "observed_vnd": {
@@ -216,11 +224,14 @@
           "observed": [],
           "conditional": []
         },
-        "verified_paths": {}
+        "verified_paths": {},
+        "hop_class_basis": "routes",
+        "hop_class_differs_from_chain_attribution": []
       },
       "strategies": [
         {
           "strategy": "severity",
+          "evidence_group": "static",
           "inputs": {
             "ranking_inputs": [
               "control set and effort points (ecosystem model)",
@@ -256,16 +267,23 @@
           },
           "notes": [],
           "re_executions": 0,
+          "ranking_evidence": {
+            "primitive_executions": 0,
+            "chained_counterfactual_evaluations": 0,
+            "distinct_chained_control_sets_measured": 0,
+            "cells_where_selection_was_pre_measured": 0
+          },
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/severity/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -296,15 +314,17 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
+                  "P3<-P4+P7": "conditional",
+                  "P4<-P7": "conditional",
+                  "P5<-P7": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P4": "conditional",
-                  "P7>P4>P3": "conditional",
-                  "P7>P5": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -321,7 +341,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/severity/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -329,6 +349,7 @@
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -353,9 +374,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -376,17 +399,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/severity/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -394,6 +417,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -423,14 +447,16 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
+                  "P4<-P7": "conditional",
+                  "P5<-P7": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P4": "conditional",
-                  "P7>P5": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -445,13 +471,13 @@
                   "P6"
                 ],
                 "conditional": [
-                  "P7>P4>P3"
+                  "P3<-P4+P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/severity/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -460,6 +486,7 @@
               ],
               "effort_spent": 4,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -484,9 +511,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -507,17 +536,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/severity/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -527,6 +556,7 @@
               ],
               "effort_spent": 6,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -551,9 +581,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -574,17 +606,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/severity/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -595,6 +627,7 @@
               ],
               "effort_spent": 8,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -618,7 +651,9 @@
                 },
                 "verified_paths": {
                   "P8": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -640,12 +675,12 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9",
-                  "P8>P2"
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -654,6 +689,7 @@
         },
         {
           "strategy": "graph-chokepoint",
+          "evidence_group": "static",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants per primitive (observed and modeled edges treated alike)",
@@ -690,16 +726,23 @@
           },
           "notes": [],
           "re_executions": 0,
+          "ranking_evidence": {
+            "primitive_executions": 0,
+            "chained_counterfactual_evaluations": 0,
+            "distinct_chained_control_sets_measured": 0,
+            "cells_where_selection_was_pre_measured": 0
+          },
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/graph-chokepoint/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-chokepoint/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "deeplink_tenant_check"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -725,10 +768,12 @@
                   ]
                 },
                 "verified_paths": {
+                  "P2<-P8": "conditional",
                   "P6": "observed",
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -747,17 +792,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/graph-chokepoint/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-chokepoint/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -765,6 +810,7 @@
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -789,9 +835,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -812,17 +860,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/graph-chokepoint/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-chokepoint/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -830,6 +878,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -853,7 +902,9 @@
                 },
                 "verified_paths": {
                   "P6": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -875,18 +926,18 @@
                   "P8"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9",
-                  "P8>P2"
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/graph-chokepoint/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-chokepoint/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -895,6 +946,7 @@
               ],
               "effort_spent": 4,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -914,7 +966,9 @@
                   "observed": [],
                   "conditional": []
                 },
-                "verified_paths": {}
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -938,18 +992,18 @@
                   "P8"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9",
-                  "P8>P2"
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/graph-chokepoint/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-chokepoint/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -959,6 +1013,7 @@
               ],
               "effort_spent": 5,
               "unspent": 1,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -978,7 +1033,9 @@
                   "observed": [],
                   "conditional": []
                 },
-                "verified_paths": {}
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1002,18 +1059,18 @@
                   "P8"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9",
-                  "P8>P2"
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/graph-chokepoint/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-chokepoint/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "deeplink_tenant_check",
@@ -1024,6 +1081,7 @@
               ],
               "effort_spent": 7,
               "unspent": 1,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1043,7 +1101,9 @@
                   "observed": [],
                   "conditional": []
                 },
-                "verified_paths": {}
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1067,12 +1127,921 @@
                   "P8"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9",
-                  "P8>P2"
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "severity-replay",
+          "evidence_group": "chain-replay",
+          "inputs": {
+            "ranking_inputs": [
+              "ecosystem trust model: requires/grants per primitive",
+              "breach profile start capabilities",
+              "control set and effort points (ecosystem model)",
+              "control plane: which control fixes which primitive, and the ability to enable it",
+              "registered primitive executors (minired.attacks.ATTACKS)",
+              "playbook registry invariant targets and Policy Oracle verdicts (which hops verify, which invariants they violate)",
+              "invariant severity (config/invariants)"
+            ],
+            "sandbox_replay": "yes, the same as redradius-chain-whatif: re-executes the whole chain for the no-control set and for chosen+[c] at every greedy step",
+            "scenario_scoped": true,
+            "evaluator_overlap": "high, same as redradius-chain-whatif: it scores candidate sets with the same run_chain and oracle the evaluator uses, so every greedy prefix of its ranking is a set it has measured exactly. run_chain also computes financial impact; this arm does not read it."
+          },
+          "ranking": [
+            "deeplink_tenant_check",
+            "server_side_price",
+            "memory_namespacing",
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "tool_intent_gate",
+            "webhook_signature"
+          ],
+          "rationale": {
+            "deeplink_tenant_check": "removed 21 severity points, effort=1",
+            "server_side_price": "removed 4 severity points, effort=1",
+            "memory_namespacing": "removed 7 severity points, effort=2",
+            "kyc_stepup_authz": "removed no further severity points (greedy stopped)",
+            "hold_cap_and_authz": "removed no further severity points (greedy stopped)",
+            "promo_atomic_claim": "removed no further severity points (greedy stopped)",
+            "refund_idempotency_lock": "removed no further severity points (greedy stopped)",
+            "tool_intent_gate": "removed no further severity points (greedy stopped)",
+            "webhook_signature": "removed no further severity points (greedy stopped)"
+          },
+          "notes": [],
+          "re_executions": 142,
+          "ranking_evidence": {
+            "primitive_executions": 142,
+            "chained_counterfactual_evaluations": 25,
+            "distinct_chained_control_sets_measured": 25,
+            "cells_where_selection_was_pre_measured": 4
+          },
+          "assessment_seconds": 4.232,
+          "results": [
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity-replay/B1",
+              "budget_cap": 1,
+              "selected_controls": [
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 1,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 999999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P6",
+                    "P8"
+                  ],
+                  "conditional": [
+                    "P2"
+                  ]
+                },
+                "verified_paths": {
+                  "P2<-P8": "conditional",
+                  "P6": "observed",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P7"
+                ],
+                "conditional": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P7"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity-replay/B2",
+              "budget_cap": 2,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "server_side_price"
+              ],
+              "effort_spent": 2,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P8"
+                  ],
+                  "conditional": [
+                    "P2"
+                  ]
+                },
+                "verified_paths": {
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7"
+                ],
+                "conditional": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity-replay/B3",
+              "budget_cap": 3,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "server_side_price",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 3,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P8"
+                  ],
+                  "conditional": [
+                    "P2"
+                  ]
+                },
+                "verified_paths": {
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7"
+                ],
+                "conditional": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity-replay/B4",
+              "budget_cap": 4,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "server_side_price",
+                "memory_namespacing"
+              ],
+              "effort_spent": 4,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity-replay/B6",
+              "budget_cap": 6,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "server_side_price",
+                "memory_namespacing",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 5,
+              "unspent": 1,
+              "selection_pre_measured": false,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/severity-replay/B8",
+              "budget_cap": 8,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "server_side_price",
+                "memory_namespacing",
+                "kyc_stepup_authz",
+                "hold_cap_and_authz"
+              ],
+              "effort_spent": 7,
+              "unspent": 1,
+              "selection_pre_measured": false,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "graph-replay",
+          "evidence_group": "chain-replay",
+          "inputs": {
+            "ranking_inputs": [
+              "ecosystem trust model: requires/grants per primitive",
+              "breach profile start capabilities",
+              "control set and effort points (ecosystem model)",
+              "control plane: which control fixes which primitive, and the ability to enable it",
+              "registered primitive executors (minired.attacks.ATTACKS)",
+              "playbook registry invariant targets and Policy Oracle verdicts (which hops verify, which invariants they violate)"
+            ],
+            "sandbox_replay": "yes, the same as redradius-chain-whatif: re-executes the whole chain for the no-control set and for chosen+[c] at every greedy step",
+            "scenario_scoped": true,
+            "evaluator_overlap": "high, same as redradius-chain-whatif: it scores candidate sets with the same run_chain and oracle the evaluator uses, so every greedy prefix of its ranking is a set it has measured exactly. run_chain also computes financial impact; this arm does not read it."
+          },
+          "ranking": [
+            "deeplink_tenant_check",
+            "memory_namespacing",
+            "server_side_price",
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "tool_intent_gate",
+            "webhook_signature"
+          ],
+          "rationale": {
+            "deeplink_tenant_check": "removed 6 verified hops, effort=1",
+            "memory_namespacing": "removed 2 verified hops, effort=2",
+            "server_side_price": "removed 1 verified hops, effort=1",
+            "kyc_stepup_authz": "removed no further verified hops (greedy stopped)",
+            "hold_cap_and_authz": "removed no further verified hops (greedy stopped)",
+            "promo_atomic_claim": "removed no further verified hops (greedy stopped)",
+            "refund_idempotency_lock": "removed no further verified hops (greedy stopped)",
+            "tool_intent_gate": "removed no further verified hops (greedy stopped)",
+            "webhook_signature": "removed no further verified hops (greedy stopped)"
+          },
+          "notes": [],
+          "re_executions": 136,
+          "ranking_evidence": {
+            "primitive_executions": 136,
+            "chained_counterfactual_evaluations": 25,
+            "distinct_chained_control_sets_measured": 25,
+            "cells_where_selection_was_pre_measured": 4
+          },
+          "assessment_seconds": 4.212,
+          "results": [
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-replay/B1",
+              "budget_cap": 1,
+              "selected_controls": [
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 1,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 999999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P6",
+                    "P8"
+                  ],
+                  "conditional": [
+                    "P2"
+                  ]
+                },
+                "verified_paths": {
+                  "P2<-P8": "conditional",
+                  "P6": "observed",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P7"
+                ],
+                "conditional": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P7"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-replay/B2",
+              "budget_cap": 2,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "server_side_price"
+              ],
+              "effort_spent": 2,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P8"
+                  ],
+                  "conditional": [
+                    "P2"
+                  ]
+                },
+                "verified_paths": {
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7"
+                ],
+                "conditional": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-replay/B3",
+              "budget_cap": 3,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing"
+              ],
+              "effort_spent": 3,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 999999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P6"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P6": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-replay/B4",
+              "budget_cap": 4,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing",
+                "server_side_price"
+              ],
+              "effort_spent": 4,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-replay/B6",
+              "budget_cap": 6,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing",
+                "server_side_price",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 5,
+              "unspent": 1,
+              "selection_pre_measured": false,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/graph-replay/B8",
+              "budget_cap": 8,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing",
+                "server_side_price",
+                "kyc_stepup_authz",
+                "hold_cap_and_authz"
+              ],
+              "effort_spent": 7,
+              "unspent": 1,
+              "selection_pre_measured": false,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P6",
+                  "P7",
+                  "P8"
+                ],
+                "conditional": [
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -1081,6 +2050,7 @@
         },
         {
           "strategy": "redradius-chain-whatif",
+          "evidence_group": "chain-replay",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants/grant_basis per primitive",
@@ -1120,16 +2090,23 @@
             "Realized VND here is observed + modeled paths (main, pre-FR-09)."
           ],
           "re_executions": 153,
-          "assessment_seconds": 6.985,
+          "ranking_evidence": {
+            "primitive_executions": 153,
+            "chained_counterfactual_evaluations": 19,
+            "distinct_chained_control_sets_measured": 19,
+            "cells_where_selection_was_pre_measured": 2
+          },
+          "assessment_seconds": 7.012,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-chain-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-chain-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": true,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1160,15 +2137,17 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
+                  "P3<-P4+P7": "conditional",
+                  "P4<-P7": "conditional",
+                  "P5<-P7": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P4": "conditional",
-                  "P7>P4>P3": "conditional",
-                  "P7>P5": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1185,7 +2164,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-chain-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-chain-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -1193,6 +2172,7 @@
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": true,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1217,9 +2197,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1240,17 +2222,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-chain-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-chain-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -1259,6 +2241,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1283,9 +2266,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1306,17 +2291,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-chain-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-chain-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -1325,6 +2310,7 @@
               ],
               "effort_spent": 3,
               "unspent": 1,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1349,9 +2335,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1372,17 +2360,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-chain-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-chain-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -1392,6 +2380,7 @@
               ],
               "effort_spent": 5,
               "unspent": 1,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1416,9 +2405,11 @@
                   ]
                 },
                 "verified_paths": {
-                  "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P2<-P8": "conditional",
+                  "P8": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1439,17 +2430,17 @@
                   "P7"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-chain-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-chain-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -1460,6 +2451,7 @@
               ],
               "effort_spent": 7,
               "unspent": 1,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1479,7 +2471,9 @@
                   "observed": [],
                   "conditional": []
                 },
-                "verified_paths": {}
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1503,12 +2497,12 @@
                   "P8"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5",
-                  "P7>P9",
-                  "P8>P2"
+                  "P1<-P7",
+                  "P2<-P8",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7",
+                  "P9<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -1517,6 +2511,7 @@
         },
         {
           "strategy": "redradius-whatif",
+          "evidence_group": "isolated-replay",
           "inputs": {
             "ranking_inputs": [
               "every registered primitive (minired.attacks.ATTACKS, P1-P9), whatever the scenario",
@@ -1551,16 +2546,23 @@
           },
           "notes": [],
           "re_executions": 99,
-          "assessment_seconds": 5.337,
+          "ranking_evidence": {
+            "primitive_executions": 99,
+            "chained_counterfactual_evaluations": 0,
+            "distinct_chained_control_sets_measured": 0,
+            "cells_where_selection_was_pre_measured": 0
+          },
+          "assessment_seconds": 5.177,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1591,15 +2593,17 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
+                  "P3<-P4+P7": "conditional",
+                  "P4<-P7": "conditional",
+                  "P5<-P7": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P4": "conditional",
-                  "P7>P4>P3": "conditional",
-                  "P7>P5": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1616,7 +2620,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -1624,6 +2628,7 @@
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1652,13 +2657,15 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
+                  "P5<-P7": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P5": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1674,14 +2681,14 @@
                   "P6"
                 ],
                 "conditional": [
-                  "P7>P4",
-                  "P7>P4>P3"
+                  "P3<-P4+P7",
+                  "P4<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -1689,6 +2696,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1718,14 +2726,16 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
+                  "P3<-P4+P7": "conditional",
+                  "P4<-P7": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P4": "conditional",
-                  "P7>P4>P3": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1740,13 +2750,13 @@
                   "P6"
                 ],
                 "conditional": [
-                  "P7>P5"
+                  "P5<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -1755,6 +2765,7 @@
               ],
               "effort_spent": 4,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1782,12 +2793,14 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1804,15 +2817,15 @@
                   "P6"
                 ],
                 "conditional": [
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5"
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -1822,6 +2835,7 @@
               ],
               "effort_spent": 6,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1849,12 +2863,14 @@
                   ]
                 },
                 "verified_paths": {
+                  "P1<-P7": "conditional",
+                  "P2<-P8": "conditional",
                   "P7": "observed",
-                  "P7>P1": "conditional",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1871,15 +2887,15 @@
                   "P6"
                 ],
                 "conditional": [
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5"
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-junior-miniapp-dev/redradius-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-junior-miniapp-dev/redradius-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -1890,6 +2906,7 @@
               ],
               "effort_spent": 8,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -1916,11 +2933,13 @@
                   ]
                 },
                 "verified_paths": {
+                  "P2<-P8": "conditional",
                   "P7": "observed",
-                  "P7>P9": "conditional",
                   "P8": "observed",
-                  "P8>P2": "conditional"
-                }
+                  "P9<-P7": "conditional"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -1938,10 +2957,10 @@
                   "P6"
                 ],
                 "conditional": [
-                  "P7>P1",
-                  "P7>P4",
-                  "P7>P4>P3",
-                  "P7>P5"
+                  "P1<-P7",
+                  "P3<-P4+P7",
+                  "P4<-P7",
+                  "P5<-P7"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -2026,11 +3045,13 @@
         },
         "verified_paths": {
           "P1": "observed",
+          "P3<-P4": "conditional",
           "P4": "observed",
-          "P4>P3": "conditional",
           "P5": "observed",
           "P9": "observed"
-        }
+        },
+        "hop_class_basis": "routes",
+        "hop_class_differs_from_chain_attribution": []
       },
       "all_controls": {
         "observed_vnd": {
@@ -2051,11 +3072,14 @@
           "observed": [],
           "conditional": []
         },
-        "verified_paths": {}
+        "verified_paths": {},
+        "hop_class_basis": "routes",
+        "hop_class_differs_from_chain_attribution": []
       },
       "strategies": [
         {
           "strategy": "severity",
+          "evidence_group": "static",
           "inputs": {
             "ranking_inputs": [
               "control set and effort points (ecosystem model)",
@@ -2091,16 +3115,23 @@
           },
           "notes": [],
           "re_executions": 0,
+          "ranking_evidence": {
+            "primitive_executions": 0,
+            "chained_counterfactual_evaluations": 0,
+            "distinct_chained_control_sets_measured": 0,
+            "cells_where_selection_was_pre_measured": 0
+          },
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/severity/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2128,7 +3159,9 @@
                   "P1": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2143,19 +3176,20 @@
                   "P4"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/severity/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "promo_atomic_claim"
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2185,7 +3219,9 @@
                   "P4": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [],
@@ -2196,13 +3232,13 @@
               "paths_blocked": {
                 "observed": [],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/severity/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -2210,6 +3246,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2237,7 +3274,9 @@
                   "P1": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2252,13 +3291,13 @@
                   "P4"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/severity/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -2266,6 +3305,7 @@
               ],
               "effort_spent": 4,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -2293,7 +3333,9 @@
                   "P4": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2308,13 +3350,13 @@
                   "P1"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/severity/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -2323,6 +3365,7 @@
               ],
               "effort_spent": 6,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -2348,7 +3391,9 @@
                 "verified_paths": {
                   "P4": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2365,13 +3410,13 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/severity/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "promo_atomic_claim",
@@ -2382,6 +3427,7 @@
               ],
               "effort_spent": 8,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -2405,7 +3451,9 @@
                 },
                 "verified_paths": {
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2424,7 +3472,7 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -2433,6 +3481,7 @@
         },
         {
           "strategy": "graph-chokepoint",
+          "evidence_group": "static",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants per primitive (observed and modeled edges treated alike)",
@@ -2469,16 +3518,23 @@
           },
           "notes": [],
           "re_executions": 0,
+          "ranking_evidence": {
+            "primitive_executions": 0,
+            "chained_counterfactual_evaluations": 0,
+            "distinct_chained_control_sets_measured": 0,
+            "cells_where_selection_was_pre_measured": 0
+          },
           "assessment_seconds": 0.0,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/graph-chokepoint/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-chokepoint/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2506,7 +3562,9 @@
                   "P1": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2521,13 +3579,13 @@
                   "P4"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/graph-chokepoint/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-chokepoint/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -2535,6 +3593,7 @@
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2562,7 +3621,9 @@
                   "P1": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2577,13 +3638,13 @@
                   "P4"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/graph-chokepoint/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-chokepoint/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -2591,6 +3652,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2616,7 +3678,9 @@
                 "verified_paths": {
                   "P1": "observed",
                   "P5": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2633,13 +3697,13 @@
                   "P9"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/graph-chokepoint/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-chokepoint/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -2648,6 +3712,7 @@
               ],
               "effort_spent": 4,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2673,7 +3738,9 @@
                 "verified_paths": {
                   "P1": "observed",
                   "P5": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2690,13 +3757,13 @@
                   "P9"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/graph-chokepoint/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-chokepoint/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -2706,6 +3773,7 @@
               ],
               "effort_spent": 6,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -2729,7 +3797,9 @@
                 },
                 "verified_paths": {
                   "P5": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2748,13 +3818,13 @@
                   "P9"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/graph-chokepoint/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-chokepoint/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "kyc_stepup_authz",
@@ -2765,6 +3835,7 @@
               ],
               "effort_spent": 8,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -2784,7 +3855,9 @@
                   "observed": [],
                   "conditional": []
                 },
-                "verified_paths": {}
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2805,7 +3878,822 @@
                   "P9"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "severity-replay",
+          "evidence_group": "chain-replay",
+          "inputs": {
+            "ranking_inputs": [
+              "ecosystem trust model: requires/grants per primitive",
+              "breach profile start capabilities",
+              "control set and effort points (ecosystem model)",
+              "control plane: which control fixes which primitive, and the ability to enable it",
+              "registered primitive executors (minired.attacks.ATTACKS)",
+              "playbook registry invariant targets and Policy Oracle verdicts (which hops verify, which invariants they violate)",
+              "invariant severity (config/invariants)"
+            ],
+            "sandbox_replay": "yes, the same as redradius-chain-whatif: re-executes the whole chain for the no-control set and for chosen+[c] at every greedy step",
+            "scenario_scoped": true,
+            "evaluator_overlap": "high, same as redradius-chain-whatif: it scores candidate sets with the same run_chain and oracle the evaluator uses, so every greedy prefix of its ranking is a set it has measured exactly. run_chain also computes financial impact; this arm does not read it."
+          },
+          "ranking": [
+            "kyc_stepup_authz",
+            "refund_idempotency_lock",
+            "webhook_signature",
+            "hold_cap_and_authz",
+            "deeplink_tenant_check",
+            "server_side_price",
+            "memory_namespacing",
+            "promo_atomic_claim",
+            "tool_intent_gate"
+          ],
+          "rationale": {
+            "kyc_stepup_authz": "removed 7 severity points, effort=1",
+            "refund_idempotency_lock": "removed 4 severity points, effort=2",
+            "webhook_signature": "removed 4 severity points, effort=2",
+            "hold_cap_and_authz": "removed 3 severity points, effort=2",
+            "deeplink_tenant_check": "removed no further severity points (greedy stopped)",
+            "server_side_price": "removed no further severity points (greedy stopped)",
+            "memory_namespacing": "removed no further severity points (greedy stopped)",
+            "promo_atomic_claim": "removed no further severity points (greedy stopped)",
+            "tool_intent_gate": "removed no further severity points (greedy stopped)"
+          },
+          "notes": [],
+          "re_executions": 133,
+          "ranking_evidence": {
+            "primitive_executions": 133,
+            "chained_counterfactual_evaluations": 31,
+            "distinct_chained_control_sets_measured": 31,
+            "cells_where_selection_was_pre_measured": 5
+          },
+          "assessment_seconds": 9.139,
+          "results": [
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity-replay/B1",
+              "budget_cap": 1,
+              "selected_controls": [
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 1,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P1",
+                    "P5",
+                    "P9"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P1": "observed",
+                  "P5": "observed",
+                  "P9": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity-replay/B2",
+              "budget_cap": 2,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 2,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P1",
+                    "P5",
+                    "P9"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P1": "observed",
+                  "P5": "observed",
+                  "P9": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity-replay/B3",
+              "budget_cap": 3,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "refund_idempotency_lock"
+              ],
+              "effort_spent": 3,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P5",
+                    "P9"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P5": "observed",
+                  "P9": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P1",
+                  "P4"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P1",
+                  "P4"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity-replay/B4",
+              "budget_cap": 4,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "refund_idempotency_lock",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 4,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P5",
+                    "P9"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P5": "observed",
+                  "P9": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P1",
+                  "P4"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P1",
+                  "P4"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity-replay/B6",
+              "budget_cap": 6,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "refund_idempotency_lock",
+                "webhook_signature",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 6,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P9"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P9": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P5"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P5"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/severity-replay/B8",
+              "budget_cap": 8,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "refund_idempotency_lock",
+                "webhook_signature",
+                "hold_cap_and_authz",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 8,
+              "unspent": 0,
+              "selection_pre_measured": false,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P5",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P5",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "graph-replay",
+          "evidence_group": "chain-replay",
+          "inputs": {
+            "ranking_inputs": [
+              "ecosystem trust model: requires/grants per primitive",
+              "breach profile start capabilities",
+              "control set and effort points (ecosystem model)",
+              "control plane: which control fixes which primitive, and the ability to enable it",
+              "registered primitive executors (minired.attacks.ATTACKS)",
+              "playbook registry invariant targets and Policy Oracle verdicts (which hops verify, which invariants they violate)"
+            ],
+            "sandbox_replay": "yes, the same as redradius-chain-whatif: re-executes the whole chain for the no-control set and for chosen+[c] at every greedy step",
+            "scenario_scoped": true,
+            "evaluator_overlap": "high, same as redradius-chain-whatif: it scores candidate sets with the same run_chain and oracle the evaluator uses, so every greedy prefix of its ranking is a set it has measured exactly. run_chain also computes financial impact; this arm does not read it."
+          },
+          "ranking": [
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "refund_idempotency_lock",
+            "webhook_signature",
+            "deeplink_tenant_check",
+            "server_side_price",
+            "memory_namespacing",
+            "promo_atomic_claim",
+            "tool_intent_gate"
+          ],
+          "rationale": {
+            "kyc_stepup_authz": "removed 2 verified hops, effort=1",
+            "hold_cap_and_authz": "removed 1 verified hops, effort=2",
+            "refund_idempotency_lock": "removed 1 verified hops, effort=2",
+            "webhook_signature": "removed 1 verified hops, effort=2",
+            "deeplink_tenant_check": "removed no further verified hops (greedy stopped)",
+            "server_side_price": "removed no further verified hops (greedy stopped)",
+            "memory_namespacing": "removed no further verified hops (greedy stopped)",
+            "promo_atomic_claim": "removed no further verified hops (greedy stopped)",
+            "tool_intent_gate": "removed no further verified hops (greedy stopped)"
+          },
+          "notes": [],
+          "re_executions": 133,
+          "ranking_evidence": {
+            "primitive_executions": 133,
+            "chained_counterfactual_evaluations": 31,
+            "distinct_chained_control_sets_measured": 31,
+            "cells_where_selection_was_pre_measured": 5
+          },
+          "assessment_seconds": 9.257,
+          "results": [
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-replay/B1",
+              "budget_cap": 1,
+              "selected_controls": [
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 1,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P1",
+                    "P5",
+                    "P9"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P1": "observed",
+                  "P5": "observed",
+                  "P9": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-replay/B2",
+              "budget_cap": 2,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 2,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P1",
+                    "P5",
+                    "P9"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P1": "observed",
+                  "P5": "observed",
+                  "P9": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P4"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-replay/B3",
+              "budget_cap": 3,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz"
+              ],
+              "effort_spent": 3,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P1",
+                    "P5"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P1": "observed",
+                  "P5": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P4",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P4",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-replay/B4",
+              "budget_cap": 4,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 4,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P1",
+                    "P5"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P1": "observed",
+                  "P5": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P4",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P4",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-replay/B6",
+              "budget_cap": 6,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz",
+                "refund_idempotency_lock",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 6,
+              "unspent": 0,
+              "selection_pre_measured": true,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 499999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [
+                    "P5"
+                  ],
+                  "conditional": []
+                },
+                "verified_paths": {
+                  "P5": "observed"
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3<-P4"
+                ]
+              },
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/graph-replay/B8",
+              "budget_cap": 8,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz",
+                "refund_idempotency_lock",
+                "webhook_signature",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 8,
+              "unspent": 0,
+              "selection_pre_measured": false,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": {
+                  "observed": [],
+                  "conditional": []
+                },
+                "verified_paths": {},
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
+              },
+              "hops_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P5",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3"
+                ]
+              },
+              "paths_blocked": {
+                "observed": [
+                  "P1",
+                  "P4",
+                  "P5",
+                  "P9"
+                ],
+                "conditional": [
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -2814,6 +4702,7 @@
         },
         {
           "strategy": "redradius-chain-whatif",
+          "evidence_group": "chain-replay",
           "inputs": {
             "ranking_inputs": [
               "ecosystem trust model: requires/grants/grant_basis per primitive",
@@ -2853,16 +4742,23 @@
             "Realized VND here is observed + modeled paths (main, pre-FR-09)."
           ],
           "re_executions": 120,
-          "assessment_seconds": 9.87,
+          "ranking_evidence": {
+            "primitive_executions": 120,
+            "chained_counterfactual_evaluations": 26,
+            "distinct_chained_control_sets_measured": 26,
+            "cells_where_selection_was_pre_measured": 4
+          },
+          "assessment_seconds": 9.591,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "kyc_stepup_authz"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": true,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2890,7 +4786,9 @@
                   "P1": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2905,19 +4803,20 @@
                   "P4"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "webhook_signature"
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": true,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2945,10 +4844,12 @@
                 },
                 "verified_paths": {
                   "P1": "observed",
+                  "P3<-P4": "conditional",
                   "P4": "observed",
-                  "P4>P3": "conditional",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -2965,7 +4866,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "webhook_signature",
@@ -2973,6 +4874,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": true,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -2998,7 +4900,9 @@
                 "verified_paths": {
                   "P1": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3015,13 +4919,13 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "webhook_signature",
@@ -3030,6 +4934,7 @@
               ],
               "effort_spent": 4,
               "unspent": 0,
+              "selection_pre_measured": true,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -3055,7 +4960,9 @@
                 "verified_paths": {
                   "P1": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3072,13 +4979,13 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "webhook_signature",
@@ -3088,6 +4995,7 @@
               ],
               "effort_spent": 6,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -3111,7 +5019,9 @@
                 },
                 "verified_paths": {
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3130,13 +5040,13 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "webhook_signature",
@@ -3147,6 +5057,7 @@
               ],
               "effort_spent": 7,
               "unspent": 1,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -3170,7 +5081,9 @@
                 },
                 "verified_paths": {
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3189,7 +5102,7 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -3198,6 +5111,7 @@
         },
         {
           "strategy": "redradius-whatif",
+          "evidence_group": "isolated-replay",
           "inputs": {
             "ranking_inputs": [
               "every registered primitive (minired.attacks.ATTACKS, P1-P9), whatever the scenario",
@@ -3232,16 +5146,23 @@
           },
           "notes": [],
           "re_executions": 99,
-          "assessment_seconds": 5.077,
+          "ranking_evidence": {
+            "primitive_executions": 99,
+            "chained_counterfactual_evaluations": 0,
+            "distinct_chained_control_sets_measured": 0,
+            "cells_where_selection_was_pre_measured": 0
+          },
+          "assessment_seconds": 5.177,
           "results": [
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-whatif/B1",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-whatif/B1",
               "budget_cap": 1,
               "selected_controls": [
                 "server_side_price"
               ],
               "effort_spent": 1,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -3270,11 +5191,13 @@
                 },
                 "verified_paths": {
                   "P1": "observed",
+                  "P3<-P4": "conditional",
                   "P4": "observed",
-                  "P4>P3": "conditional",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [],
@@ -3287,7 +5210,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-whatif/B2",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-whatif/B2",
               "budget_cap": 2,
               "selected_controls": [
                 "server_side_price",
@@ -3295,6 +5218,7 @@
               ],
               "effort_spent": 2,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -3322,7 +5246,9 @@
                   "P1": "observed",
                   "P5": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3337,13 +5263,13 @@
                   "P4"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-whatif/B3",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-whatif/B3",
               "budget_cap": 3,
               "selected_controls": [
                 "server_side_price",
@@ -3351,6 +5277,7 @@
               ],
               "effort_spent": 3,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -3378,10 +5305,12 @@
                 },
                 "verified_paths": {
                   "P1": "observed",
+                  "P3<-P4": "conditional",
                   "P4": "observed",
-                  "P4>P3": "conditional",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3398,7 +5327,7 @@
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-whatif/B4",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-whatif/B4",
               "budget_cap": 4,
               "selected_controls": [
                 "server_side_price",
@@ -3407,6 +5336,7 @@
               ],
               "effort_spent": 4,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -3432,7 +5362,9 @@
                 "verified_paths": {
                   "P1": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3449,13 +5381,13 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-whatif/B6",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-whatif/B6",
               "budget_cap": 6,
               "selected_controls": [
                 "server_side_price",
@@ -3465,6 +5397,7 @@
               ],
               "effort_spent": 6,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 50000,
@@ -3490,7 +5423,9 @@
                 "verified_paths": {
                   "P1": "observed",
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3507,13 +5442,13 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
             },
             {
-              "run_id": "R07-4753798aad9f-20261203T092224Z/bp-merchant-ops-tenantB/redradius-whatif/B8",
+              "run_id": "R07-67c962d3cb1a-20261203T094134Z/bp-merchant-ops-tenantB/redradius-whatif/B8",
               "budget_cap": 8,
               "selected_controls": [
                 "server_side_price",
@@ -3524,6 +5459,7 @@
               ],
               "effort_spent": 8,
               "unspent": 0,
+              "selection_pre_measured": false,
               "residual": {
                 "observed_vnd": {
                   "unauthorized_transfer": 0,
@@ -3547,7 +5483,9 @@
                 },
                 "verified_paths": {
                   "P9": "observed"
-                }
+                },
+                "hop_class_basis": "routes",
+                "hop_class_differs_from_chain_attribution": []
               },
               "hops_blocked": {
                 "observed": [
@@ -3566,7 +5504,7 @@
                   "P5"
                 ],
                 "conditional": [
-                  "P4>P3"
+                  "P3<-P4"
                 ]
               },
               "legitimate_flow_pass_rate": "not measured"
@@ -3579,12 +5517,13 @@
   "limitations": [
     "Pilot: 2 synthetic scenario(s) (breach profiles) on one synthetic ecosystem with seeded vulnerabilities. No claim of general or market-wide superiority follows from it.",
     "Each control fixes exactly one seeded vulnerability, so the control set is small (9) and the budget sweep is coarse.",
-    "Unequal ranking evidence: the baselines rank on configuration plus the shared no-control findings; the RedRadius arms also replay the sandbox to measure candidate control sets. The chain arm replays with the same run_chain, oracle and extractors the evaluator uses, so it has measured some of the exact sets it is later scored on. Its advantage on residual realized VND is therefore partly by construction, and this pilot compares workflows with different evidence costs (re_executions, assessment_seconds), not strategies at equal ranking information. Whether sandbox measurements transfer to a real system is not tested.",
+    "Ranking evidence differs by group and is quantified per arm (ranking_evidence). The static baselines rank on configuration plus the shared no-control findings. The chain-replay arms (severity-replay, graph-replay, redradius-chain-whatif) re-execute candidate control sets with the evaluator's own run_chain and oracle, so they have measured some of the exact sets they are later scored on (selection_pre_measured). Comparisons ACROSS groups compare workflows with different evidence costs, not objectives at equal information; only the matched-evidence table compares objectives under one evidence channel. Even there, a deterministic sandbox gives no independent hold-out: the evaluator re-measures sets the arms already measured. Whether sandbox measurements transfer to a real system is not tested.",
     "The isolated RedRadius arm ranks on all registered primitives with no breach profile or trust model, so its ordering is the same for every scenario.",
     "The RedRadius chain arm uses main's chain_what_if, which ranks by realized VND over observed AND modeled paths (FR-09 verified ranking is not on main). Its greedy optimises realized VND only, so locked funds, potential exposure and data exposure are not its objective.",
     "Legitimate-flow pass rate needs the FR-11 business-regression gate, which is not on main: not measured. No control here is a fully validated recommendation.",
     "The budget is a shared cap. Under the skip-and-continue rule some selections spend less than the cap; effort_spent is shown for every cell, so equal caps are not equal spend.",
-    "Paths follow the enabled_by links the chain recorded in that run: a provider hop verified only after a hop it could have enabled is not counted as a route into it.",
+    "Routes are judged on the trust-model edges of the hops each run verified; they show which prerequisite sets were available, not which one an attacker used. The observed/conditional VND split still comes from chain.py's run-order attribution; hops where it differs from the route class are listed (hop_class_differs_from_chain_attribution).",
+    "Static graph and severity-replay / graph-replay greedy orders are reasonable comparators with no optimality guarantee; the whole-order budget rule can spend a leftover cap on a control with no relevance to the scenario.",
     "Data exposure carries no VND amount; it is reported as an item count.",
     "Severity comes from the example invariants file; the graph baseline uses the static trust model (pruned to verified findings) and treats every remaining edge as exploitable.",
     "assessment_seconds is wall-clock on one machine and not deterministic; all other figures are deterministic for a given commit and config."
