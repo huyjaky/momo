@@ -1,0 +1,2279 @@
+{
+  "benchmark": "R0.7 control-prioritisation business-value benchmark",
+  "status": "pilot",
+  "run_id": "R07-4753798aad9f-20261203T084757Z",
+  "generated_at": "2026-12-03T08:47:57.477360+00:00",
+  "code_commit": "6e4a449e6ff58a3f809012ed868ab2d1c011b4bb",
+  "config": {
+    "id": "R07-pilot",
+    "ecosystem": "config/ecosystem/superapp.yaml",
+    "invariants": "config/invariants/invariants.example.yaml",
+    "scenarios": [
+      "config/breach_profiles/junior_miniapp_dev.example.yaml",
+      "config/breach_profiles/merchant_ops.example.yaml"
+    ],
+    "budgets": [
+      1,
+      2,
+      3,
+      4,
+      6,
+      8
+    ],
+    "strategies": [
+      "severity",
+      "graph-chokepoint",
+      "redradius-chain-whatif",
+      "redradius-whatif"
+    ]
+  },
+  "config_hash": "4753798aad9f",
+  "shared_conditions": {
+    "control_set": [
+      "deeplink_tenant_check",
+      "hold_cap_and_authz",
+      "kyc_stepup_authz",
+      "memory_namespacing",
+      "promo_atomic_claim",
+      "refund_idempotency_lock",
+      "server_side_price",
+      "tool_intent_gate",
+      "webhook_signature"
+    ],
+    "effort_points": {
+      "deeplink_tenant_check": 1,
+      "hold_cap_and_authz": 2,
+      "kyc_stepup_authz": 1,
+      "memory_namespacing": 2,
+      "promo_atomic_claim": 2,
+      "refund_idempotency_lock": 2,
+      "server_side_price": 1,
+      "tool_intent_gate": 2,
+      "webhook_signature": 2
+    },
+    "budget_rule": "walk the strategy's ordering; take a control if it fits the remaining budget, otherwise skip it and continue (select_within_budget)",
+    "initial_state": "sandbox reset once per chain run; no control enabled except the selection",
+    "evaluator": "the same chain re-execution with the selected controls; Policy Oracle verdicts + observed financial impact (evidence policy shared by all arms)",
+    "stochastic_components": "none: deterministic chain planner, no LLM, no random seed used"
+  },
+  "metric_definitions": {
+    "residual.observed_vnd": "per impact category, from hops reached only through observed edges",
+    "residual.conditional_vnd": "per impact category, from hops that depend on a modeled (assumed) propagation edge; reported separately, never summed",
+    "paths_blocked": "hops verified with no controls that are not verified with the selection",
+    "re_executions": "primitive executions against the sandbox the strategy made to rank",
+    "assessment_seconds": "wall-clock time of the strategy's ranking step (machine-dependent)",
+    "legitimate_flow_pass_rate": "needs the FR-11 business-regression gate, not on main: not measured"
+  },
+  "scenarios": [
+    {
+      "scenario": "bp-junior-miniapp-dev",
+      "breach_profile": "config/breach_profiles/junior_miniapp_dev.example.yaml",
+      "start_capabilities": [
+        "miniapp:read",
+        "miniapp:write",
+        "sandbox:deploy"
+      ],
+      "baseline_no_controls": {
+        "observed_vnd": {
+          "unauthorized_transfer": 0,
+          "financial_loss": 999999,
+          "locked_funds": 0,
+          "potential_exposure": 0
+        },
+        "conditional_vnd": {
+          "unauthorized_transfer": 50000,
+          "financial_loss": 699999,
+          "locked_funds": 1000000,
+          "potential_exposure": 23000000
+        },
+        "observed_data_exposure_items": 2,
+        "conditional_data_exposure_items": 0,
+        "verified_hops": [
+          "P1",
+          "P2",
+          "P3",
+          "P4",
+          "P5",
+          "P6",
+          "P7",
+          "P8",
+          "P9"
+        ]
+      },
+      "all_controls": {
+        "observed_vnd": {
+          "unauthorized_transfer": 0,
+          "financial_loss": 0,
+          "locked_funds": 0,
+          "potential_exposure": 0
+        },
+        "conditional_vnd": {
+          "unauthorized_transfer": 0,
+          "financial_loss": 0,
+          "locked_funds": 0,
+          "potential_exposure": 0
+        },
+        "observed_data_exposure_items": 0,
+        "conditional_data_exposure_items": 0,
+        "verified_hops": []
+      },
+      "strategies": [
+        {
+          "strategy": "severity",
+          "inputs": [
+            "control -> protected invariant (control plane metadata)",
+            "invariant severity (config/invariants)",
+            "control effort (ecosystem model)"
+          ],
+          "ranking": [
+            "server_side_price",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "tool_intent_gate",
+            "webhook_signature",
+            "deeplink_tenant_check",
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "memory_namespacing"
+          ],
+          "rationale": {
+            "server_side_price": "severity=critical, effort=1",
+            "promo_atomic_claim": "severity=critical, effort=2",
+            "refund_idempotency_lock": "severity=critical, effort=2",
+            "tool_intent_gate": "severity=critical, effort=2",
+            "webhook_signature": "severity=critical, effort=2",
+            "deeplink_tenant_check": "severity=high, effort=1",
+            "kyc_stepup_authz": "severity=high, effort=1",
+            "hold_cap_and_authz": "severity=high, effort=2",
+            "memory_namespacing": "severity=high, effort=2"
+          },
+          "notes": [],
+          "re_executions": 0,
+          "assessment_seconds": 0.0,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/severity/B1",
+              "budget": 1,
+              "selected_controls": [
+                "server_side_price"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 699999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 23000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/severity/B2",
+              "budget": 2,
+              "selected_controls": [
+                "server_side_price",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/severity/B3",
+              "budget": 3,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 23000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P4",
+                  "P5",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/severity/B4",
+              "budget": 4,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 4,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/severity/B6",
+              "budget": 6,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim",
+                "refund_idempotency_lock",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 6,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/severity/B8",
+              "budget": 8,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim",
+                "refund_idempotency_lock",
+                "tool_intent_gate",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 8,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P2",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "graph-chokepoint",
+          "inputs": [
+            "ecosystem trust model: requires/grants per primitive (all edges, observed and modeled)",
+            "breach profile start capabilities",
+            "control -> primitive it fixes (control plane metadata)",
+            "control effort (ecosystem model)"
+          ],
+          "ranking": [
+            "deeplink_tenant_check",
+            "memory_namespacing",
+            "server_side_price",
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "tool_intent_gate",
+            "webhook_signature"
+          ],
+          "rationale": {
+            "deeplink_tenant_check": "cuts 6 reachable primitive(s), effort=1",
+            "memory_namespacing": "cuts 2 reachable primitive(s), effort=2",
+            "server_side_price": "cuts 1 reachable primitive(s), effort=1",
+            "kyc_stepup_authz": "no reachable primitive left to cut",
+            "hold_cap_and_authz": "no reachable primitive left to cut",
+            "promo_atomic_claim": "no reachable primitive left to cut",
+            "refund_idempotency_lock": "no reachable primitive left to cut",
+            "tool_intent_gate": "no reachable primitive left to cut",
+            "webhook_signature": "no reachable primitive left to cut"
+          },
+          "notes": [],
+          "re_executions": 0,
+          "assessment_seconds": 0.0,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/graph-chokepoint/B1",
+              "budget": 1,
+              "selected_controls": [
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 999999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P6",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/graph-chokepoint/B2",
+              "budget": 2,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "server_side_price"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/graph-chokepoint/B3",
+              "budget": 3,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 999999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P6"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P2",
+                "P3",
+                "P4",
+                "P5",
+                "P7",
+                "P8",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/graph-chokepoint/B4",
+              "budget": 4,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing",
+                "server_side_price"
+              ],
+              "effort_spent": 4,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": []
+              },
+              "paths_blocked": [
+                "P1",
+                "P2",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P8",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/graph-chokepoint/B6",
+              "budget": 6,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing",
+                "server_side_price",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 5,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": []
+              },
+              "paths_blocked": [
+                "P1",
+                "P2",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P8",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/graph-chokepoint/B8",
+              "budget": 8,
+              "selected_controls": [
+                "deeplink_tenant_check",
+                "memory_namespacing",
+                "server_side_price",
+                "kyc_stepup_authz",
+                "hold_cap_and_authz"
+              ],
+              "effort_spent": 7,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": []
+              },
+              "paths_blocked": [
+                "P1",
+                "P2",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P8",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "redradius-chain-whatif",
+          "inputs": [
+            "ecosystem trust model",
+            "breach profile start capabilities",
+            "control effort",
+            "counterfactual re-execution in the synthetic sandbox (oracle verdicts + observed financial impact), as main's chain_what_if does"
+          ],
+          "ranking": [
+            "server_side_price",
+            "deeplink_tenant_check",
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "memory_namespacing",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "tool_intent_gate",
+            "webhook_signature"
+          ],
+          "rationale": {
+            "server_side_price": "removed 999999 realized VND, effort=1",
+            "deeplink_tenant_check": "removed 749999 realized VND, effort=1",
+            "kyc_stepup_authz": "removed no further realized VND (greedy stopped)",
+            "hold_cap_and_authz": "removed no further realized VND (greedy stopped)",
+            "memory_namespacing": "removed no further realized VND (greedy stopped)",
+            "promo_atomic_claim": "removed no further realized VND (greedy stopped)",
+            "refund_idempotency_lock": "removed no further realized VND (greedy stopped)",
+            "tool_intent_gate": "removed no further realized VND (greedy stopped)",
+            "webhook_signature": "removed no further realized VND (greedy stopped)"
+          },
+          "notes": [
+            "Realized VND here is observed + modeled paths (main, pre-FR-09)."
+          ],
+          "re_executions": 153,
+          "assessment_seconds": 7.216,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-chain-whatif/B1",
+              "budget": 1,
+              "selected_controls": [
+                "server_side_price"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 699999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 23000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-chain-whatif/B2",
+              "budget": 2,
+              "selected_controls": [
+                "server_side_price",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-chain-whatif/B3",
+              "budget": 3,
+              "selected_controls": [
+                "server_side_price",
+                "deeplink_tenant_check",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-chain-whatif/B4",
+              "budget": 4,
+              "selected_controls": [
+                "server_side_price",
+                "deeplink_tenant_check",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-chain-whatif/B6",
+              "budget": 6,
+              "selected_controls": [
+                "server_side_price",
+                "deeplink_tenant_check",
+                "kyc_stepup_authz",
+                "hold_cap_and_authz"
+              ],
+              "effort_spent": 5,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 1,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P8"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-chain-whatif/B8",
+              "budget": 8,
+              "selected_controls": [
+                "server_side_price",
+                "deeplink_tenant_check",
+                "kyc_stepup_authz",
+                "hold_cap_and_authz",
+                "memory_namespacing"
+              ],
+              "effort_spent": 7,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": []
+              },
+              "paths_blocked": [
+                "P1",
+                "P2",
+                "P3",
+                "P4",
+                "P5",
+                "P6",
+                "P7",
+                "P8",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "redradius-whatif",
+          "inputs": [
+            "control -> primitive it fixes (control plane metadata)",
+            "counterfactual re-execution of each primitive in isolation in the synthetic sandbox"
+          ],
+          "ranking": [
+            "server_side_price",
+            "webhook_signature",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "hold_cap_and_authz",
+            "kyc_stepup_authz",
+            "tool_intent_gate",
+            "deeplink_tenant_check",
+            "memory_namespacing"
+          ],
+          "rationale": {
+            "server_side_price": "reduction financial_loss=999999",
+            "webhook_signature": "reduction financial_loss=499999",
+            "promo_atomic_claim": "reduction financial_loss=200000",
+            "refund_idempotency_lock": "reduction unauthorized_transfer=50000",
+            "hold_cap_and_authz": "reduction locked_funds=1000000",
+            "kyc_stepup_authz": "reduction potential_exposure=18000000",
+            "tool_intent_gate": "reduction potential_exposure=5000000",
+            "deeplink_tenant_check": "reduction ",
+            "memory_namespacing": "reduction "
+          },
+          "notes": [],
+          "re_executions": 99,
+          "assessment_seconds": 5.064,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-whatif/B1",
+              "budget": 1,
+              "selected_controls": [
+                "server_side_price"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 699999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 23000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-whatif/B2",
+              "budget": 2,
+              "selected_controls": [
+                "server_side_price",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P5",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-whatif/B3",
+              "budget": 3,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 200000,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 23000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P3",
+                  "P4",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P5",
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-whatif/B4",
+              "budget": 4,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 4,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P5",
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-whatif/B6",
+              "budget": 6,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature",
+                "promo_atomic_claim",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 6,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P2",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P5",
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-junior-miniapp-dev/redradius-whatif/B8",
+              "budget": 8,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature",
+                "promo_atomic_claim",
+                "refund_idempotency_lock",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 8,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 5000000
+                },
+                "observed_data_exposure_items": 2,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P2",
+                  "P7",
+                  "P8",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P6"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": "bp-merchant-ops-tenantB",
+      "breach_profile": "config/breach_profiles/merchant_ops.example.yaml",
+      "start_capabilities": [
+        "merchant:tenantB:credentials",
+        "wallet:refund",
+        "payments:hold"
+      ],
+      "baseline_no_controls": {
+        "observed_vnd": {
+          "unauthorized_transfer": 50000,
+          "financial_loss": 499999,
+          "locked_funds": 1000000,
+          "potential_exposure": 18000000
+        },
+        "conditional_vnd": {
+          "unauthorized_transfer": 0,
+          "financial_loss": 200000,
+          "locked_funds": 0,
+          "potential_exposure": 0
+        },
+        "observed_data_exposure_items": 0,
+        "conditional_data_exposure_items": 0,
+        "verified_hops": [
+          "P1",
+          "P3",
+          "P4",
+          "P5",
+          "P9"
+        ]
+      },
+      "all_controls": {
+        "observed_vnd": {
+          "unauthorized_transfer": 0,
+          "financial_loss": 0,
+          "locked_funds": 0,
+          "potential_exposure": 0
+        },
+        "conditional_vnd": {
+          "unauthorized_transfer": 0,
+          "financial_loss": 0,
+          "locked_funds": 0,
+          "potential_exposure": 0
+        },
+        "observed_data_exposure_items": 0,
+        "conditional_data_exposure_items": 0,
+        "verified_hops": []
+      },
+      "strategies": [
+        {
+          "strategy": "severity",
+          "inputs": [
+            "control -> protected invariant (control plane metadata)",
+            "invariant severity (config/invariants)",
+            "control effort (ecosystem model)"
+          ],
+          "ranking": [
+            "server_side_price",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "tool_intent_gate",
+            "webhook_signature",
+            "deeplink_tenant_check",
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "memory_namespacing"
+          ],
+          "rationale": {
+            "server_side_price": "severity=critical, effort=1",
+            "promo_atomic_claim": "severity=critical, effort=2",
+            "refund_idempotency_lock": "severity=critical, effort=2",
+            "tool_intent_gate": "severity=critical, effort=2",
+            "webhook_signature": "severity=critical, effort=2",
+            "deeplink_tenant_check": "severity=high, effort=1",
+            "kyc_stepup_authz": "severity=high, effort=1",
+            "hold_cap_and_authz": "severity=high, effort=2",
+            "memory_namespacing": "severity=high, effort=2"
+          },
+          "notes": [],
+          "re_executions": 0,
+          "assessment_seconds": 0.0,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/severity/B1",
+              "budget": 1,
+              "selected_controls": [
+                "server_side_price"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 200000,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/severity/B2",
+              "budget": 2,
+              "selected_controls": [
+                "server_side_price",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 200000,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/severity/B3",
+              "budget": 3,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/severity/B4",
+              "budget": 4,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 4,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/severity/B6",
+              "budget": 6,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim",
+                "refund_idempotency_lock",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 6,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/severity/B8",
+              "budget": 8,
+              "selected_controls": [
+                "server_side_price",
+                "promo_atomic_claim",
+                "refund_idempotency_lock",
+                "tool_intent_gate",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 8,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "graph-chokepoint",
+          "inputs": [
+            "ecosystem trust model: requires/grants per primitive (all edges, observed and modeled)",
+            "breach profile start capabilities",
+            "control -> primitive it fixes (control plane metadata)",
+            "control effort (ecosystem model)"
+          ],
+          "ranking": [
+            "kyc_stepup_authz",
+            "hold_cap_and_authz",
+            "refund_idempotency_lock",
+            "webhook_signature",
+            "deeplink_tenant_check",
+            "server_side_price",
+            "memory_namespacing",
+            "promo_atomic_claim",
+            "tool_intent_gate"
+          ],
+          "rationale": {
+            "kyc_stepup_authz": "cuts 2 reachable primitive(s), effort=1",
+            "hold_cap_and_authz": "cuts 1 reachable primitive(s), effort=2",
+            "refund_idempotency_lock": "cuts 1 reachable primitive(s), effort=2",
+            "webhook_signature": "cuts 1 reachable primitive(s), effort=2",
+            "deeplink_tenant_check": "no reachable primitive left to cut",
+            "server_side_price": "no reachable primitive left to cut",
+            "memory_namespacing": "no reachable primitive left to cut",
+            "promo_atomic_claim": "no reachable primitive left to cut",
+            "tool_intent_gate": "no reachable primitive left to cut"
+          },
+          "notes": [],
+          "re_executions": 0,
+          "assessment_seconds": 0.0,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/graph-chokepoint/B1",
+              "budget": 1,
+              "selected_controls": [
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/graph-chokepoint/B2",
+              "budget": 2,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/graph-chokepoint/B3",
+              "budget": 3,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P5"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/graph-chokepoint/B4",
+              "budget": 4,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 4,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P5"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/graph-chokepoint/B6",
+              "budget": 6,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz",
+                "refund_idempotency_lock",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 6,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 499999,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P5"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/graph-chokepoint/B8",
+              "budget": 8,
+              "selected_controls": [
+                "kyc_stepup_authz",
+                "hold_cap_and_authz",
+                "refund_idempotency_lock",
+                "webhook_signature",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 8,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": []
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5",
+                "P9"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "redradius-chain-whatif",
+          "inputs": [
+            "ecosystem trust model",
+            "breach profile start capabilities",
+            "control effort",
+            "counterfactual re-execution in the synthetic sandbox (oracle verdicts + observed financial impact), as main's chain_what_if does"
+          ],
+          "ranking": [
+            "webhook_signature",
+            "kyc_stepup_authz",
+            "refund_idempotency_lock",
+            "deeplink_tenant_check",
+            "server_side_price",
+            "hold_cap_and_authz",
+            "memory_namespacing",
+            "promo_atomic_claim",
+            "tool_intent_gate"
+          ],
+          "rationale": {
+            "webhook_signature": "removed 499999 realized VND, effort=2",
+            "kyc_stepup_authz": "removed 200000 realized VND, effort=1",
+            "refund_idempotency_lock": "removed 50000 realized VND, effort=2",
+            "deeplink_tenant_check": "removed no further realized VND (greedy stopped)",
+            "server_side_price": "removed no further realized VND (greedy stopped)",
+            "hold_cap_and_authz": "removed no further realized VND (greedy stopped)",
+            "memory_namespacing": "removed no further realized VND (greedy stopped)",
+            "promo_atomic_claim": "removed no further realized VND (greedy stopped)",
+            "tool_intent_gate": "removed no further realized VND (greedy stopped)"
+          },
+          "notes": [
+            "Realized VND here is observed + modeled paths (main, pre-FR-09)."
+          ],
+          "re_executions": 120,
+          "assessment_seconds": 9.331,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B1",
+              "budget": 1,
+              "selected_controls": [
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B2",
+              "budget": 2,
+              "selected_controls": [
+                "webhook_signature"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 200000,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B3",
+              "budget": 3,
+              "selected_controls": [
+                "webhook_signature",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B4",
+              "budget": 4,
+              "selected_controls": [
+                "webhook_signature",
+                "kyc_stepup_authz",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 4,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B6",
+              "budget": 6,
+              "selected_controls": [
+                "webhook_signature",
+                "kyc_stepup_authz",
+                "refund_idempotency_lock",
+                "deeplink_tenant_check"
+              ],
+              "effort_spent": 6,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-chain-whatif/B8",
+              "budget": 8,
+              "selected_controls": [
+                "webhook_signature",
+                "kyc_stepup_authz",
+                "refund_idempotency_lock",
+                "deeplink_tenant_check",
+                "server_side_price"
+              ],
+              "effort_spent": 7,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        },
+        {
+          "strategy": "redradius-whatif",
+          "inputs": [
+            "control -> primitive it fixes (control plane metadata)",
+            "counterfactual re-execution of each primitive in isolation in the synthetic sandbox"
+          ],
+          "ranking": [
+            "server_side_price",
+            "webhook_signature",
+            "promo_atomic_claim",
+            "refund_idempotency_lock",
+            "hold_cap_and_authz",
+            "kyc_stepup_authz",
+            "tool_intent_gate",
+            "deeplink_tenant_check",
+            "memory_namespacing"
+          ],
+          "rationale": {
+            "server_side_price": "reduction financial_loss=999999",
+            "webhook_signature": "reduction financial_loss=499999",
+            "promo_atomic_claim": "reduction financial_loss=200000",
+            "refund_idempotency_lock": "reduction unauthorized_transfer=50000",
+            "hold_cap_and_authz": "reduction locked_funds=1000000",
+            "kyc_stepup_authz": "reduction potential_exposure=18000000",
+            "tool_intent_gate": "reduction potential_exposure=5000000",
+            "deeplink_tenant_check": "reduction ",
+            "memory_namespacing": "reduction "
+          },
+          "notes": [],
+          "re_executions": 99,
+          "assessment_seconds": 5.057,
+          "results": [
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-whatif/B1",
+              "budget": 1,
+              "selected_controls": [
+                "server_side_price"
+              ],
+              "effort_spent": 1,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 200000,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-whatif/B2",
+              "budget": 2,
+              "selected_controls": [
+                "server_side_price",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 2,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 499999,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P5",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-whatif/B3",
+              "budget": 3,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature"
+              ],
+              "effort_spent": 3,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 18000000
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 200000,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P3",
+                  "P4",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-whatif/B4",
+              "budget": 4,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 4,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-whatif/B6",
+              "budget": 6,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature",
+                "promo_atomic_claim",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 6,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 50000,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P1",
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P3",
+                "P4",
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            },
+            {
+              "run_id": "R07-4753798aad9f-20261203T084757Z/bp-merchant-ops-tenantB/redradius-whatif/B8",
+              "budget": 8,
+              "selected_controls": [
+                "server_side_price",
+                "webhook_signature",
+                "promo_atomic_claim",
+                "refund_idempotency_lock",
+                "kyc_stepup_authz"
+              ],
+              "effort_spent": 8,
+              "residual": {
+                "observed_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 1000000,
+                  "potential_exposure": 0
+                },
+                "conditional_vnd": {
+                  "unauthorized_transfer": 0,
+                  "financial_loss": 0,
+                  "locked_funds": 0,
+                  "potential_exposure": 0
+                },
+                "observed_data_exposure_items": 0,
+                "conditional_data_exposure_items": 0,
+                "verified_hops": [
+                  "P9"
+                ]
+              },
+              "paths_blocked": [
+                "P1",
+                "P3",
+                "P4",
+                "P5"
+              ],
+              "legitimate_flow_pass_rate": "not measured"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "Pilot: 2 synthetic scenarios (breach profiles) on one synthetic ecosystem with seeded vulnerabilities. No claim of general or market-wide superiority follows from it.",
+    "Each control fixes exactly one seeded vulnerability, so the control set is small (9) and the budget sweep is coarse.",
+    "The RedRadius arms measure in the same deterministic sandbox and with the same oracle the evaluator uses. Their advantage on residual realized VND is therefore partly by construction; the price is shown as re_executions and assessment_seconds. Whether sandbox measurements transfer to a real system is not tested here.",
+    "The RedRadius chain arm uses main's chain_what_if, which ranks by realized VND over observed AND modeled paths (FR-09 verified ranking is not on main). Its greedy optimises realized VND only, so locked funds and potential exposure are not its objective.",
+    "Legitimate-flow pass rate needs the FR-11 business-regression gate, which is not on main: not measured. No control here is a fully validated recommendation.",
+    "Data exposure carries no VND amount; it is reported as an item count.",
+    "Severity comes from the example invariants file; the graph baseline uses the static trust model and treats every edge as exploitable.",
+    "assessment_seconds is wall-clock on one machine and not deterministic; all other figures are deterministic for a given commit and config."
+  ]
+}
