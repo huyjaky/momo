@@ -30,16 +30,18 @@ export function ImpactTotals({
   totals,
   dataExposures = 0,
   compact = false,
+  emptyText = "No financial impact observed.",
 }: {
   totals: Record<string, number>;
   dataExposures?: number;
   compact?: boolean;
+  emptyText?: string; // e.g. an "unverified" state when evidence is missing
 }) {
   const kinds = ORDER.filter((k) =>
     k === "data_exposure" ? dataExposures > 0 : (totals[k] ?? 0) > 0,
   );
   if (kinds.length === 0) {
-    return <div className="text-[13px] text-fg-dim">No financial impact observed.</div>;
+    return <div className="text-[13px] text-fg-dim">{emptyText}</div>;
   }
   return (
     <div className={`grid gap-3 ${compact ? "grid-cols-2 lg:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-3"}`}>
