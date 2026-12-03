@@ -1,0 +1,16 @@
+# R0.7 control-prioritisation benchmark (pilot) — read by `python -m minired.benchmark`.
+# Every strategy gets the same control set (the ecosystem's controls), the same effort
+# budgets, the same scenarios and the same evaluator. Synthetic sandbox only.
+id: R07-pilot
+ecosystem: config/ecosystem/superapp.yaml
+invariants: config/invariants/invariants.example.yaml
+scenarios:
+  - config/breach_profiles/junior_miniapp_dev.example.yaml
+  - config/breach_profiles/merchant_ops.example.yaml
+# Effort points (S=1, M=2, L=3); the full control set costs 15.
+budgets: [1, 2, 3, 4, 6, 8]
+strategies:
+  - severity
+  - graph-chokepoint
+  - redradius-chain-whatif
+  - redradius-whatif
