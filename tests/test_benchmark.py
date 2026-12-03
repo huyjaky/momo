@@ -426,3 +426,161 @@ async def test_r2_f5_sibling_unknown_ecosystem_control_is_rejected(tmp_path):
                    encoding="utf-8")
     with pytest.raises(ValueError, match="unknown to the control plane"):
         await bm.run_benchmark({**CONFIG, "ecosystem": str(eco), "strategies": ["severity"]})
+
+
+# ---- correction cycle 3 (RR-R07-R3 findings) --------------------------------- #
+from minired import chain as chain_mod  # noqa: E402
+from minired.contracts import FinancialImpact, ImpactItem  # noqa: E402
+from minired.financial import summarize  # noqa: E402
+
+
+class _RealizedReplay(bm._ChainReplayGreedy):
+    """main's objective (realized VND, observed + modeled) on the replay mechanics."""
+    name = "test-realized-replay"
+    objective_name = "realized VND"
+    inputs = {}
+
+    def objective(self, rep, ctx):
+        return chain_mod._realized(rep)
+
+
+def _fake_chain(table):
+    """run_chain stand-in: control set -> (realized VND, verified hop count)."""
+    async def fake(ecosystem, start_capabilities, breach_id="chain", control_ids=None, **kw):
+        vnd, hops = table[frozenset(control_ids or [])]
+        return ChainReport(breach_id=breach_id,
+                           hops=[HopResult(playbook=f"H{i}", status="verified") for i in range(hops)],
+                           observed_impact=FinancialImpact(totals_vnd={"financial_loss": vnd}))
+    return fake
+
+
+def _eco(tmp_path, order):
+    eco = tmp_path / "eco.yaml"
+    eco.write_text("name: t\nprimitives: []\ncontrols:\n"
+                   + "".join(f"  {c}: {{effort: S}}\n" for c in order), encoding="utf-8")
+    return eco
+
+
+@pytest.mark.parametrize("order,table,expected", [
+    # equal score and reduction; webhook cuts one more hop -> main picks it, not the id-first one
+    (["kyc_stepup_authz", "webhook_signature"],
+     {frozenset(): (100, 3), frozenset({"kyc_stepup_authz"}): (50, 3),
+      frozenset({"webhook_signature"}): (50, 2),
+      frozenset({"kyc_stepup_authz", "webhook_signature"}): (0, 1)}, "webhook_signature"),
+    # a full tie, declared order reversed -> main keeps the earlier candidate
+    (["webhook_signature", "kyc_stepup_authz"],
+     {frozenset(): (100, 3), frozenset({"kyc_stepup_authz"}): (50, 3),
+      frozenset({"webhook_signature"}): (50, 3),
+      frozenset({"kyc_stepup_authz", "webhook_signature"}): (0, 3)}, "webhook_signature"),
+])
+@pytest.mark.asyncio
+async def test_r3_f1_replay_mechanics_match_main_chain_whatif(tmp_path, monkeypatch, order, table,
+                                                              expected):
+    eco = _eco(tmp_path, order)
+    monkeypatch.setattr(chain_mod, "run_chain", _fake_chain(table))
+    main = await chain_mod.chain_what_if(MERCHANT, eco)
+    c = bm.build_context(MERCHANT, eco, INV)
+    assert c.controls == order                           # declared order, as main iterates
+    ours = await _RealizedReplay().prioritise(c)
+    picked = [s.control for s in main.greedy]
+    assert picked[0] == expected
+    assert ours.order[:len(picked)] == picked            # same picks, same order, same stop
+
+
+@pytest.mark.asyncio
+async def test_r3_f1_replay_mechanics_match_main_on_the_real_profiles():
+    for prof in (JUNIOR, MERCHANT):
+        main = await chain_mod.chain_what_if(prof, ECO)
+        ours = await _RealizedReplay().prioritise(ctx(prof))
+        picked = [s.control for s in main.greedy]
+        assert ours.order[:len(picked)] == picked
+
+
+def _doc(arms, routes="measured"):
+    zero = {k: 0 for k in bm.MONEY_KINDS}
+    res = {"observed_vnd": zero, "conditional_vnd": zero,
+           "observed_data_exposure_items": 0, "conditional_data_exposure_items": 0}
+    hb = {"observed": ["P1"], "conditional": []}
+    pb = bm.NOT_MEASURED if routes != "measured" else {"observed": ["P1"], "conditional": []}
+
+    def arm(name, group, search, cell_pb):
+        return {"strategy": name, "evidence_group": group, "search": search,
+                "results": [{"budget_cap": 1, "unspent": 0, "residual": res,
+                             "paths_blocked": cell_pb, "hops_blocked": hb}]}
+    base = {"verified_paths": bm.NOT_MEASURED if routes == "none" else {"P1": "observed"}}
+    pbs = {"measured": [pb] * len(arms), "none": [pb] * len(arms),
+           "some": [{"observed": ["P1"], "conditional": []}] + [bm.NOT_MEASURED] * (len(arms) - 1)}[routes]
+    return {"budget_caps": [1], "scenarios": [{"baseline_no_controls": base, "strategies": [
+        arm(n, g, s_, p) for (n, g, s_), p in zip(arms, pbs)]}]}
+
+
+def test_r3_f1_matched_wording_follows_the_declared_search_rules():
+    same = bm._findings(_doc([("a", "chain-replay", "rule X"), ("b", "chain-replay", "rule X")]))
+    assert any("differ only in objective" in ln for ln in same)
+    diff = bm._findings(_doc([("a", "chain-replay", "rule X"), ("b", "chain-replay", "rule Y")]))
+    assert not any("differ only in objective" in ln for ln in diff)
+    assert any("DIFFERENT search rules" in ln and "b: rule Y" in ln for ln in diff)
+    for n in ("severity-replay", "graph-replay", "redradius-chain-whatif"):
+        assert bm.STRATEGIES[n].search == bm.MAIN_GREEDY_SEARCH
+
+
+def test_r3_f2_money_follows_the_route_class_not_run_order():
+    # A (observed) and M (modeled) both grant x to T; chain.py ran M first, so it tainted T and
+    # booked T's loss as modeled. T has an observed route, so its money is observed.
+    item = ImpactItem(kind="financial_loss", amount_vnd=100, asset_key="o1", invariant_id="INV")
+    t_impact = summarize([item])
+    rep = ChainReport(
+        breach_id="x",
+        hops=[_hop("M", requires=["s"], grants=["x"], grant_basis="modeled"),
+              _hop("A", requires=["s"], grants=["x"]),
+              HopResult(playbook="T", status="verified", requires=["x"], depends_on_modeled=True,
+                        impact=t_impact)],
+        modeled_impact=summarize([item.model_copy(update={"asset_key": "T:o1"})]))
+    exp = bm.exposure(rep, ["s"])
+    assert exp["observed_vnd"]["financial_loss"] == 100
+    assert exp["conditional_vnd"]["financial_loss"] == 0
+    assert exp["money_class_basis"] == "routes"
+    assert exp["hop_class_differs_from_chain_attribution"] == ["T"]
+    # only the modeled route: the money stays conditional
+    rep2 = ChainReport(breach_id="x", hops=[
+        _hop("M", requires=["s"], grants=["x"], grant_basis="modeled"),
+        HopResult(playbook="T", status="verified", requires=["x"], depends_on_modeled=True,
+                  impact=t_impact)])
+    assert bm.exposure(rep2, ["s"])["conditional_vnd"]["financial_loss"] == 100
+
+
+@pytest.mark.asyncio
+async def test_r3_f2_route_money_equals_chain_money_where_the_classes_agree():
+    for prof in (JUNIOR, MERCHANT):
+        c = ctx(prof)
+        rep = await bm.evaluate(c, [])
+        exp = bm.exposure(rep, c.start_capabilities)
+        assert exp["hop_class_differs_from_chain_attribution"] == []
+        for k in bm.MONEY_KINDS:
+            assert exp["observed_vnd"][k] == rep.observed_impact.totals_vnd.get(k, 0)
+            assert exp["conditional_vnd"][k] == rep.modeled_impact.totals_vnd.get(k, 0)
+
+
+def test_r3_f3_route_denominator_counts_only_measured_cells():
+    arms = [("a", "static", "r"), ("b", "static", "r")]
+    none = "\n".join(bm._findings(_doc(arms, routes="none")))
+    assert "Blocked routes vs blocked hops: not measured" in none
+    assert "Blocked routes differ in count" not in none
+    some = "\n".join(bm._findings(_doc(arms, routes="some")))
+    assert "in 0 of the 1 strategy cells where routes were measured (1 of 2 cells: not measured)" in some
+    full = "\n".join(bm._findings(_doc(arms)))
+    assert "in 0 of the 2 strategy cells where routes were measured." in full
+
+
+@pytest.mark.asyncio
+async def test_r3_f4_empty_control_map_is_rejected_and_declared_set_is_used(tmp_path):
+    empty = tmp_path / "empty.yaml"
+    empty.write_text("name: t\nprimitives: []\ncontrols: {}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="declare its control set"):
+        await bm.run_benchmark({**CONFIG, "ecosystem": str(empty), "strategies": ["severity"]})
+    declared = list(bm.load_ecosystem(ECO).controls)
+    with control_plane.applied(["deeplink_tenant_check"]):          # an active subset
+        doc = await bm.run_benchmark({**CONFIG, "budgets": [1], "strategies": ["severity"]})
+        assert control_plane.active() == ["deeplink_tenant_check"]   # restored afterwards
+    assert doc["shared_conditions"]["control_set"] == declared
+    assert sorted(doc["scenarios"][0]["strategies"][0]["ranking"]) == sorted(declared)

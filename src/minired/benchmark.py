@@ -46,6 +46,7 @@ from .chain import ChainReport, chain_what_if, run_chain
 from .config_loader import load_breach_profile, load_invariants, read_structured
 from .contracts import ImpactKind
 from .ecosystem import Ecosystem, load_ecosystem
+from .financial import prefixed, summarize
 from .whatif import what_if
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -111,6 +112,14 @@ SHARED_FINDINGS = ("shared no-control assessment findings: the hops the no-contr
                    "verified (common scenario evidence, given to every arm)")
 
 
+MAIN_GREEDY_SEARCH = (
+    "main chain_what_if greedy: candidates in the ecosystem's declared control order; per sweep "
+    "re-execute the chain for chosen+[c] for every remaining control; key (objective reduction "
+    "per effort point, reduction, verified hops cut), larger wins, earlier candidate keeps a tie; "
+    "only a positive reduction qualifies; stop when none qualifies or the objective reaches zero "
+    "after a pick; unpicked controls appended by effort, then id")
+
+
 def _cheap_then_id(ctx: ScenarioContext, controls) -> list[str]:
     """Shared tie-break / tail order: lower effort first, then control id."""
     return sorted(controls, key=lambda c: (ctx.effort[c], c))
@@ -122,6 +131,7 @@ class SeverityStrategy:
 
     name = "severity"
     evidence_group = "static"
+    search = ("sort: controls for verified findings first; then severity (desc), effort (asc), id")
     inputs = {
         "ranking_inputs": [
             "control set and effort points (ecosystem model)",
@@ -171,6 +181,8 @@ class GraphChokepointStrategy:
 
     name = "graph-chokepoint"
     evidence_group = "static"
+    search = ("static greedy: most reachable primitives cut per effort point; ties: more cut, lower "
+              "effort, id; unpicked controls appended by effort, then id")
     inputs = {
         "ranking_inputs": [
             "ecosystem trust model: requires/grants per primitive (observed and modeled edges "
@@ -222,6 +234,7 @@ class RedRadiusChainWhatIfStrategy:
 
     name = "redradius-chain-whatif"
     evidence_group = "chain-replay"
+    search = MAIN_GREEDY_SEARCH       # it IS main's chain_what_if (objective: realized VND)
     inputs = {
         "ranking_inputs": [
             "ecosystem trust model: requires/grants/grant_basis per primitive",
@@ -259,6 +272,8 @@ class RedRadiusIsolatedWhatIfStrategy:
 
     name = "redradius-whatif"
     evidence_group = "isolated-replay"
+    search = ("main whatif.what_if: one isolated re-run per control; sort by realized VND removed, "
+              "locked funds, potential exposure, paths blocked, data exposures removed (desc), id")
     inputs = {
         "ranking_inputs": [
             "every registered primitive (minired.attacks.ATTACKS, P1-P9), whatever the scenario",
@@ -283,13 +298,17 @@ class RedRadiusIsolatedWhatIfStrategy:
 
 
 class _ChainReplayGreedy:
-    """A baseline objective given the SAME evidence channel as the RedRadius chain arm:
-    the greedy mechanics of ``chain_what_if`` (re-execute the scenario's chain for
-    chosen+[c] for every remaining control, take the largest objective reduction per effort
-    point; ties: larger reduction, lower effort, control id; stop when nothing reduces it),
-    with a non-monetary objective. This isolates the objective from the evidence access."""
+    """A baseline objective given the SAME evidence channel AND the same search mechanics as
+    the RedRadius chain arm (``chain.chain_what_if`` on main), so the arms differ only in the
+    objective. Mechanics copied from main: candidates in the ecosystem's declared control
+    order; each sweep re-executes the chain for chosen+[c] for every remaining control; key
+    (objective reduction per effort point, reduction, verified hops cut), the larger wins and
+    the earlier candidate keeps a tie; only a positive reduction qualifies; stop when no
+    candidate qualifies or the objective reaches zero after a pick. Controls never picked are
+    appended cheapest first, then by id (the same tail as the RedRadius chain arm)."""
 
     evidence_group = "chain-replay"
+    search = MAIN_GREEDY_SEARCH
     objective_name = ""
 
     def objective(self, rep: ChainReport, ctx: ScenarioContext) -> int:
@@ -303,23 +322,24 @@ class _ChainReplayGreedy:
 
         chosen: list[str] = []
         rationale: dict[str, str] = {}
-        prev = self.objective(await run([]), ctx)
-        while prev > 0:
+        prev = await run([])
+        while True:
             best = None
-            for c in ctx.controls:
-                if c in chosen:
-                    continue
-                val = self.objective(await run(chosen + [c]), ctx)
-                removed = prev - val
-                key = (-removed / ctx.effort[c], -removed, ctx.effort[c], c)   # smallest wins
-                if removed > 0 and (best is None or key < best[0]):
-                    best = (key, c, val, removed)
+            for c in [c for c in ctx.controls if c not in chosen]:
+                rep = await run(chosen + [c])
+                removed = self.objective(prev, ctx) - self.objective(rep, ctx)
+                score = removed / max(1, ctx.effort[c])
+                key = (score, removed, len(prev.verified) - len(rep.verified))
+                if removed > 0 and (best is None or key > best[0]):
+                    best = (key, c, rep, removed)
             if best is None:
                 break
-            _, c, val, removed = best
+            _, c, rep, removed = best
             chosen.append(c)
             rationale[c] = f"removed {removed} {self.objective_name}, effort={ctx.effort[c]}"
-            prev = val
+            prev = rep
+            if self.objective(rep, ctx) == 0:
+                break
         tail = _cheap_then_id(ctx, [c for c in ctx.controls if c not in chosen])
         rationale.update({c: f"removed no further {self.objective_name} (greedy stopped)" for c in tail})
         return Ranking(order=chosen + tail, rationale=rationale)
@@ -514,22 +534,34 @@ def _route_hops(key: str) -> set[str]:
 
 
 def exposure(rep: ChainReport, start_capabilities) -> dict:
-    """Observed and conditional (modeled-path) exposure, per category, never summed."""
-    obs, mod = rep.observed_impact, rep.modeled_impact
+    """Observed and conditional exposure, per category, never summed.
+
+    Evidence classes follow route provenance, for hops AND money: a verified hop is observed if
+    at least one observed (no modeled edge) route reaches it, and its own impact goes to the
+    observed bucket; otherwise to the conditional bucket. Hops that executed without being
+    verified have no route and keep chain.py's run-order class. If routes are not measured,
+    everything falls back to chain.py's attribution (labelled in money_class_basis)."""
     verified = set(rep.verified)
     try:
         routes = verified_routes(rep, start_capabilities)
     except RouteLimitExceeded:
         routes = None
     chain_class = {h.playbook: "conditional" if h.depends_on_modeled else "observed"
-                   for h in rep.hops if h.playbook in verified}
+                   for h in rep.hops}
     if routes is None:          # provenance not measured: fall back to chain.py's own classes
-        hop_class, basis = dict(chain_class), "chain run-order attribution (routes not measured)"
+        hop_class, basis = {h: chain_class[h] for h in verified}, \
+            "chain run-order attribution (routes not measured)"
+        obs, mod = rep.observed_impact, rep.modeled_impact
     else:   # a hop is observed if at least one observed route reaches it
         hop_class, basis = {h: "conditional" for h in verified}, "routes"
         for key, cls in routes.items():
             if cls == "observed":
                 hop_class[key.partition("<-")[0]] = "observed"
+        money_class = {**chain_class, **hop_class}
+        buckets = {"observed": [], "conditional": []}
+        for h in rep.hops:      # same construction as chain.py: per-hop items, prefixed by hop
+            buckets[money_class[h.playbook]] += prefixed(h.impact, h.playbook)
+        obs, mod = summarize(buckets["observed"]), summarize(buckets["conditional"])
     return {
         "observed_vnd": {k: obs.totals_vnd.get(k, 0) for k in MONEY_KINDS},
         "conditional_vnd": {k: mod.totals_vnd.get(k, 0) for k in MONEY_KINDS},
@@ -539,7 +571,9 @@ def exposure(rep: ChainReport, start_capabilities) -> dict:
                           for cls in EVIDENCE_CLASSES},
         "verified_paths": routes if routes is not None else NOT_MEASURED,
         "hop_class_basis": basis,
-        # hops whose route-based class differs from chain.py's run-order money attribution
+        "money_class_basis": basis,
+        # hops whose route-based class differs from chain.py's run-order class; their money was
+        # moved to the route-based bucket (empty when routes are not measured)
         "hop_class_differs_from_chain_attribution": sorted(
             h for h, c in hop_class.items() if c != chain_class[h]),
     }
@@ -609,8 +643,12 @@ def validate_config(config: dict, names: list[str]) -> list[int]:
     for key in ("ecosystem", "invariants"):
         if not (_ROOT / config[key]).is_file():
             raise ValueError(f"config '{key}' file not found: {config[key]}")
-    unknown_controls = sorted(set(load_ecosystem(_ROOT / config["ecosystem"]).controls)
-                              - set(control_plane.CONTROLS))
+    declared = load_ecosystem(_ROOT / config["ecosystem"]).controls
+    if not declared:
+        # main's chain_what_if would then fall back to the ACTIVE controls (or the whole
+        # registry), so the arms could rank different candidate sets: require an explicit set
+        raise ValueError("the ecosystem must declare its control set (controls: is empty)")
+    unknown_controls = sorted(set(declared) - set(control_plane.CONTROLS))
     if unknown_controls:
         raise ValueError(f"ecosystem controls unknown to the control plane: {unknown_controls}")
     scenarios = config["scenarios"]
@@ -671,7 +709,7 @@ def build_context(profile_path: Path, ecosystem_path: Path, invariants_path: Pat
     eco = load_ecosystem(ecosystem_path)
     profile = load_breach_profile(profile_path)
     sev = {i.id: i.severity.value for i in load_invariants(invariants_path)}
-    controls = sorted(eco.controls) or sorted(control_plane.CONTROLS)
+    controls = list(eco.controls)     # declared set and order; validate_config rejects an empty map
     return ScenarioContext(
         scenario_id=profile.id, profile_path=profile_path, ecosystem_path=ecosystem_path,
         ecosystem=eco, start_capabilities=list(profile.granted_scopes), controls=controls,
@@ -742,6 +780,7 @@ async def _run_benchmark(config: dict, names: list[str], budgets: list[int]) -> 
             arms.append({
                 "strategy": name,
                 "evidence_group": getattr(strat, "evidence_group", "unspecified"),
+                "search": getattr(strat, "search", "unspecified"),
                 "inputs": strat.inputs, "ranking": ranking.order,
                 "rationale": ranking.rationale, "notes": ranking.notes,
                 "re_executions": counter["n"],
@@ -797,14 +836,22 @@ async def _run_benchmark(config: dict, names: list[str], budgets: list[int]) -> 
             "evidence_groups": "static: no sandbox runs to rank. chain-replay: re-executes the "
                                "scenario's chain for candidate control sets with the evaluator's own "
                                "run_chain and oracle (severity-replay, graph-replay and "
-                               "redradius-chain-whatif share this channel and differ only in objective). "
+                               "redradius-chain-whatif share this channel AND main's chain_what_if "
+                               "search, tie-break and stopping rule (see each arm's 'search'); they "
+                               "differ only in objective). "
                                "isolated-replay: re-executes primitives one by one, outside the chain.",
             "stochastic_components": "none: deterministic chain planner, no LLM, no random seed used",
         },
         "metric_definitions": {
-            "residual.observed_vnd": "per impact category, from hops that need no modeled propagation edge",
-            "residual.conditional_vnd": "per impact category, from hops that depend on a modeled "
-                                        "(assumed) propagation edge; reported separately, never summed",
+            "residual.observed_vnd": "per impact category, the impact of verified hops that at least "
+                                     "one observed route reaches (a route with no modeled edge), plus "
+                                     "unverified executed hops chain.py classes observed",
+            "residual.conditional_vnd": "per impact category, the impact of verified hops reachable only "
+                                        "through routes with a modeled (assumed) edge, plus unverified "
+                                        "executed hops chain.py classes conditional; reported "
+                                        "separately, never summed with observed",
+            "money_class_basis": "'routes' (the classes above), or chain.py's run-order attribution "
+                                 "when routes are not measured",
             "residual.*_data_exposure_items": "count of cross-tenant data exposures (no VND amount)",
             "verified_paths": "capability-complete routes in the run. A route to hop T is a minimal, "
                               "acyclic set of verified provider hops that together with the start "
@@ -820,8 +867,9 @@ async def _run_benchmark(config: dict, names: list[str], budgets: list[int]) -> 
                             "selection, per evidence class (a hop is observed if at least one observed "
                             "route reaches it)",
             "hop_class_differs_from_chain_attribution": "verified hops whose route-based class differs "
-                                                        "from chain.py's run-order classification, which "
-                                                        "decides the observed/conditional VND split",
+                                                        "from chain.py's run-order classification; the "
+                                                        "benchmark's hop and VND buckets follow the "
+                                                        "route class",
             "selection_pre_measured": "the arm executed this exact control set as a chained "
                                       "counterfactual while ranking (so it ranked on the evaluator's "
                                       "own measurement of it)",
@@ -869,10 +917,12 @@ LIMITATIONS = [
     "than the cap; effort_spent is shown for every cell, so equal caps are not equal spend.",
     "Routes are judged on the trust-model edges of the hops each run verified; they show which "
     "prerequisite sets were available, not which one an attacker used. The observed/conditional "
-    "VND split still comes from chain.py's run-order attribution; hops where it differs from the "
-    "route class are listed (hop_class_differs_from_chain_attribution).",
+    "VND split follows the same route classes (chain.py's run-order attribution is used only "
+    "for unverified hops, and for everything when routes are not measured); hops where the two "
+    "attributions differ are listed (hop_class_differs_from_chain_attribution).",
     "Static graph and severity-replay / graph-replay greedy orders are reasonable comparators with "
-    "no optimality guarantee; the whole-order budget rule can spend a leftover cap on a control "
+    "no optimality guarantee (the replay arms deliberately copy main's greedy rule, so they share "
+    "its weaknesses, e.g. stopping when no single control reduces the objective); the whole-order budget rule can spend a leftover cap on a control "
     "with no relevance to the scenario.",
     "Data exposure carries no VND amount; it is reported as an item count.",
     "Severity comes from the example invariants file; the graph baseline uses the static trust "
@@ -1038,13 +1088,11 @@ def _findings(doc: dict) -> list[str]:
     groups = {a["strategy"]: a.get("evidence_group", "unspecified") for a in arms0}
     rows, cells = _comparison(doc, names)
     n_sc = len(doc["scenarios"])
-    under = route_differs = multi_route_hops = 0
-    measured_routes = True
+    under = route_differs = route_cells = multi_route_hops = route_scenarios = 0
     for sc in doc["scenarios"]:
         base_routes = sc["baseline_no_controls"]["verified_paths"]
-        if base_routes == NOT_MEASURED:
-            measured_routes = False
-        else:
+        if base_routes != NOT_MEASURED:
+            route_scenarios += 1
             targets = [k.partition("<-")[0] for k in base_routes]
             multi_route_hops += sum(targets.count(t) > 1 for t in set(targets))
         for a in sc["strategies"]:
@@ -1052,6 +1100,7 @@ def _findings(doc: dict) -> list[str]:
                 under += r["unspent"] > 0
                 pb, hb = r["paths_blocked"], r["hops_blocked"]
                 if pb != NOT_MEASURED:
+                    route_cells += 1
                     route_differs += any(len(pb[k]) != len(hb[k]) for k in EVIDENCE_CLASSES)
     total = cells * len(names)
     out = [f"### All arms, {cells} scenario x budget-cap cells", "",
@@ -1062,22 +1111,34 @@ def _findings(doc: dict) -> list[str]:
     matched = [n for n in names if groups[n] == "chain-replay"]
     if len(matched) >= 2:
         mrows, _ = _comparison(doc, matched)
+        rules = {a["strategy"]: a.get("search", "unspecified") for a in arms0 if a["strategy"] in matched}
+        same = len(set(rules.values())) == 1
+        scope = ("the same search, tie-break and stopping rule (" + next(iter(rules.values())) + "), "
+                 "so they differ only in objective" if same else
+                 "DIFFERENT search rules, so they differ in objective and in search: "
+                 + "; ".join(f"{n}: {r}" for n, r in rules.items()))
         out += ["", "### Matched evidence: chain-replay arms only", "",
                 f"{', '.join(matched)} rank with the same evidence channel (chained counterfactual "
-                "re-execution with the evaluator's run_chain and oracle) and differ only in objective. "
-                "This is the comparison of prioritisation objectives under one evidence policy; it is "
-                "still not a hold-out test, since each arm has measured some of the sets it is scored "
-                "on.", ""] + mrows
+                f"re-execution with the evaluator's run_chain and oracle) and {scope}. The number of "
+                "chained evaluations still differs by arm, because each objective stops the greedy "
+                "at a different point. This compares prioritisation objectives under one evidence "
+                "policy; it is still not a hold-out test, since each arm has measured some of the "
+                "sets it is scored on.", ""] + mrows
     out += ["", "### Notes", "",
             "- \"Dominated\" means another strategy, under the same budget cap, left no more "
             "residual in any category (the four observed VND kinds, the four conditional VND kinds, "
             "and the observed and conditional data-exposure item counts) and less in at least one.",
             f"- The cap is shared but spend is not matched: {under} of {total} strategy cells spend "
             "less than the cap (see the Spent column).",
-            f"- Blocked routes differ in count from blocked hops in {route_differs} of {total} "
-            "strategy cells. "
-            + (f"In the no-control runs, {multi_route_hops} verified hop(s) have more than one "
-               "route." if measured_routes else "Routes were not measured in every scenario."),
+            (f"- Blocked routes differ in count from blocked hops in {route_differs} of the "
+             f"{route_cells} strategy cells where routes were measured"
+             + (f" ({total - route_cells} of {total} cells: not measured)." if route_cells < total
+                else ".")
+             + f" In the no-control runs of the {route_scenarios} scenario(s) with measured routes, "
+             f"{multi_route_hops} verified hop(s) have more than one route."
+             if route_cells else
+             "- Blocked routes vs blocked hops: not measured (route enumeration was suppressed in "
+             "every cell)."),
             f"- With {n_sc} scenario(s) this is a pilot observation, not a general result."]
     return out
 
