@@ -90,7 +90,7 @@ def chain(
     """Chained cross-system assessment: propagate one compromise, verify each hop."""
     import asyncio
 
-    from .chain import run_chain_from_profile
+    from .chain import CONDITIONAL_SCOPE, SCOPE_CAVEAT, run_chain_from_profile
     from .financial import fmt_vnd
 
     rep = asyncio.run(run_chain_from_profile(Path(root) / profile, Path(root) / ecosystem,
@@ -105,9 +105,23 @@ def chain(
         flag = " [modeled path]" if h.depends_on_modeled else ""
         by = f"  <- {', '.join(h.enabled_by)}" if h.enabled_by else ""
         gr = f"  grants {', '.join(h.granted)}" if h.granted else ""
-        typer.echo(f"  [{h.status:11}] {h.playbook} {h.boundary}{by}{gr}{flag}")
-    typer.echo(f"observed-path impact: {money(rep.observed_impact.totals_vnd)}")
-    typer.echo(f"modeled-path impact:  {money(rep.modeled_impact.totals_vnd)}  (assumed propagation)")
+        why = f"  ({h.reason})" if h.reason else ""
+        typer.echo(f"  [{h.status:11}] {h.playbook} {h.boundary}{by}{gr}{flag}{why}")
+    # AC-EV-03: missing evidence is "unverified", never "none" or a complete total. Each line
+    # follows its own class's evidence (an observed-path gap also leaves the modeled line open).
+    gap = f"unverified: no evidence for {', '.join(rep.missing_evidence)}"
+
+    def shown(totals: dict, evidence: str) -> str:
+        if evidence == "complete":
+            return money(totals)
+        got = ", ".join(f"{k}={fmt_vnd(v)}" for k, v in totals.items() if v)
+        return f"measured subtotal {got} ({gap})" if got else f"no money measured ({gap})"
+
+    typer.echo(f"observed-path impact: {shown(rep.observed_impact.totals_vnd, rep.exposure['verified_evidence'])}")
+    typer.echo(f"modeled-path impact:  {shown(rep.modeled_impact.totals_vnd, rep.exposure['conditional_evidence'])}"
+               "  (assumed propagation)")
+    typer.echo(f"  {CONDITIONAL_SCOPE}")
+    typer.echo(f"blocked / unreachable hold {SCOPE_CAVEAT} only")
     for cat, names in rep.affected.items():
         typer.echo(f"affected {cat}: {', '.join(names)}")
 
@@ -123,33 +137,77 @@ def chain_whatif(
     ecosystem: str = typer.Option(_ECO, help="Ecosystem trust model YAML."),
     root: str = ".",
 ):
-    """Greedy remediation ordering on the chained scenario (cascade- and effort-aware)."""
+    """Verified and conditional remediation rankings on the chained scenario (cascade- and effort-aware)."""
     import asyncio
 
-    from .chain import chain_what_if
+    from .chain import CONDITIONAL_SCOPE, SCOPE_CAVEAT, chain_what_if
     from .financial import fmt_vnd
 
     rep = asyncio.run(chain_what_if(Path(root) / profile, Path(root) / ecosystem))
+
+    def fig(e: dict, key: str) -> str:
+        # AC-EV-03: with insufficient evidence a total is "unverified", never a bare zero.
+        if e[key] is None:
+            missing = sorted(set(e["unverified_hops"]) | set(e["evidence_gap_hops"]))
+            sub = e[key.replace("_realized_", "_measured_")]
+            got = f"measured subtotal {fmt_vnd(sub)}" if sub else "no money measured"
+            return f"unverified ({got}; no evidence for {', '.join(missing)})"
+        return fmt_vnd(e[key])
+
+    def run_assumptions(e: dict, indent: str) -> None:
+        # AC-EV-02: each displayed run lists ITS assumptions and the paths they affect there.
+        amap = e.get("assumptions") or {}
+        if amap:
+            typer.echo(f"{indent}assumptions in this run: " + "; ".join(
+                f"{aid} -> {', '.join(a['affects']) or '-'}" for aid, a in amap.items()))
+
+    b = rep.baseline
     typer.echo(f"Breach: {rep.breach_id}")
-    b, r = rep.baseline, rep.residual_all
-    typer.echo(f"Baseline: {b['verified_hops']} verified hops ({b['fully_verified_hops']} fully) | "
-               f"observed {fmt_vnd(b['observed_realized_vnd'])} | "
-               f"conditional {fmt_vnd(b['conditional_realized_vnd'])}")
-    for title, steps in (("Observed ranking (verified-path money)", rep.observed),
-                         ("Conditional ranking (holds only if the modeled edge does)", rep.conditional)):
-        typer.echo(f"{title}:")
+    typer.echo(f"Baseline: {b['verified_hops']} verified hops | verified (observed-path) realized "
+               f"{fig(b, 'verified_realized_vnd')} | conditional (modeled-path) realized "
+               f"{fig(b, 'conditional_realized_vnd')}  [never summed]")
+    run_assumptions(b, "  ")
+    for kind, title, steps in (
+            ("verified", "Verified Exposure Ranking (default, observed paths only)", rep.verified_ranking),
+            ("conditional", "Conditional Exposure Ranking (modeled paths; holds only if the assumptions hold)",
+             rep.conditional_ranking)):
+        incomplete = rep.ranking_evidence.get(kind) == "incomplete"
+        typer.echo(f"{title}{' [INCOMPLETE: evidence missing]' if incomplete else ''}:")
+        if not steps:
+            typer.echo("  (incomplete: no control reduced the measured exposure; this is not a complete result)"
+                       if incomplete else "  (no control reduces this exposure)")
         cum = 0
         for i, s in enumerate(steps, 1):
             cum += s.effort
+            extra = f"  assumes: {', '.join(s.assumptions)}" if s.assumptions else ""
+            amount = (f"measured delta {fmt_vnd(s.removed_vnd)} (incomplete evidence)"
+                      if s.evidence != "complete" else f"removes {fmt_vnd(s.removed_vnd)}")
             typer.echo(f"  {i}. {s.control:<24} effort={s.effort} (cum {cum})  "
-                       f"removes {fmt_vnd(s.removed_vnd)}  blocks: {', '.join(s.hops_blocked) or '-'}")
-        if not steps:
-            typer.echo("  (nothing to remove on this basis)")
+                       f"{amount}  blocks: {', '.join(s.hops_blocked) or '-'}{extra}")
+            run_assumptions(s.residual, "       ")
+            for m in s.reclassified:
+                typer.echo(f"       reclassified {m['hop']}: {m['from']} -> {m['to']} "
+                           f"({fmt_vnd(m['vnd'])}, not credited)")
     for x in rep.rejected:
         typer.echo(f"Rejected (business regression): {x.control} - {x.reason}")
     typer.echo(f"Combined regression with recommended set: {'pass' if rep.combined_regression_passed else 'FAIL'}")
-    typer.echo(f"Residual with all allowed controls: observed {fmt_vnd(r['observed_realized_vnd'])}, "
-               f"conditional {fmt_vnd(r['conditional_realized_vnd'])}, {r['verified_hops']} verified hops")
+    if rep.unmeasured_controls:
+        typer.echo(f"Not measurable (re-run lacked evidence): {', '.join(rep.unmeasured_controls)}")
+    r = rep.residual_all
+    typer.echo(f"Residual with all controls: verified {fig(r, 'verified_realized_vnd')}, "
+               f"conditional {fig(r, 'conditional_realized_vnd')}, {r['verified_hops']} verified hops "
+               f"({SCOPE_CAVEAT})")
+    run_assumptions(r, "  ")
+    typer.echo(CONDITIONAL_SCOPE)
+    # Legend: what each assumption means (affected paths are per run, listed above).
+    legend: dict[str, str] = {}
+    for e in [b, r] + [s.residual for s in rep.verified_ranking + rep.conditional_ranking]:
+        for aid, a in (e.get("assumptions") or {}).items():
+            legend.setdefault(aid, a["rationale"])
+    if legend:
+        typer.echo("Assumptions:")
+        for aid, why in sorted(legend.items()):
+            typer.echo(f"  {aid}: {why}")
 
     out = Path(root) / "artifacts" / "chain"
     out.mkdir(parents=True, exist_ok=True)

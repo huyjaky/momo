@@ -33,9 +33,8 @@ verified control ranking. The rationale and competitive research are in
   nothing reachable over HTTP can change it.
 - **Evidence-aware, regression-gated what-if** (`minired/chain.py`, `minired/regression.py`):
   each verified hop is `fully_verified` (every enabling grant observed) or
-  `locally_verified` (rests on a modeled edge). Chained what-if ranks controls twice,
-  never mixing the two kinds of money: **recommend** (observed-path money) and
-  **conditional** (money behind a modeled edge). Every control has one positive-path
+  `locally_verified` (rests on a modeled edge). Both chained what-if rankings
+  (Verified and Conditional, see FR-09) are gated by business regression. Every control has one positive-path
   check (honest checkout, a single valid refund, the owning tenant opening its own
   mini-app …). A control that breaks its check is rejected and never ranked, and the
   recommended set is re-checked with all of its controls on together.
@@ -47,7 +46,8 @@ verified control ranking. The rationale and competitive research are in
   Results are scored against a held-out truth file next to two deterministic baselines
   (the static model and a lexical reader). Without an LLM key, the LLM row reports
   "unavailable" and nothing is faked.
-- `conda run -n minired python -m pytest tests/ -q` → **118 passed**. A fresh env from
+- `conda run -n minired python -m pytest tests/ -q` → **217 tests, 212 pass**: the 5 R0.7 tests in
+  `tests/test_benchmark.py` fail on `main` too (they read the pre-FR-09 `ChainWhatIf.greedy`). A fresh env from
   `pip install -e .[dev]` collects all of them (boto3 + moto are pinned in `[dev]` and
   `environment.yml`).
 - Every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…` plus the observed VND.
@@ -57,9 +57,44 @@ verified control ranking. The rationale and competitive research are in
   resets once, then runs primitives in capability order — a hop is reachable only when an
   earlier **verified** hop granted its scopes. Impact is attributed per hop, and any hop
   reached through a `modeled` propagation edge is reported separately from `observed` ones.
-- **Chained what-if** (`minired/chain.py::chain_what_if`): greedy remediation ordering by
-  realized VND removed per effort point, re-executing the whole chain so a control that
+- **Chained what-if** (`minired/chain.py::chain_what_if`): two greedy remediation orderings,
+  each by VND removed per effort point, re-executing the whole chain so a control that
   blocks an early hop is credited for the downstream hops that then become unreachable.
+  The **Verified Exposure Ranking** (default) counts observed-path hops only; the
+  **Conditional Exposure Ranking** counts hops reached through a modeled edge and names the
+  assumption IDs (`A-<primitive>`) it rests on. The two are never summed. Only
+  oracle-verified hops carry money. A hop with no oracle verdict (run failed or exceeded its
+  `HOP_BUDGET_S` deadline, a targeted check missing or crashed, no executable primitive, or
+  it needs a grant only such a hop gives) is `unverified`, and its sandbox writes are rolled
+  back. Then the realized totals are `null` and shown as `unverified`, never as zero; the
+  `*_measured_vnd` subtotals and step deltas are labelled as measurements, and a ranking is
+  marked `incomplete`. A hop that changes between observed and modeled under a control is
+  listed as `reclassified` and is not credited as removed; a control whose re-run loses
+  evidence on any hop is `unmeasured`, never credited. Money counts only for invariants the
+  oracle confirmed, and a crashed check or impact extractor is an evidence gap even beside a
+  positive verdict, and a money delta needs the same extractor to read both snapshots.
+  Observed-path hops run first, before any modeled grant is released, so their verdicts and
+  money never rest on state changed by a modeled-path hop. Each hop that ran before a
+  modeled-path hop changed sandbox state is re-tested once, on the final state: money it adds
+  there is conditional (`<hop>~modeled-state`, increase only), and a re-test with no verdict
+  is `unverified`, never 0. Intermediate modeled-path states are not tested. A hop that runs on
+  state a modeled-path hop wrote carries that hop's assumptions, and an unverified hop
+  reachable through several pending routes lists the assumptions of every route (an observed
+  route wins), whatever the model order. Evidence is scoped per class: an observed-path gap
+  makes both figures incomplete, a modeled-path gap only the conditional one; an unreachable
+  hop that becomes reachable only through a modeled grant does not count as an observed gap. The hop budget is cooperative: async work is cancelled at the deadline,
+  and synchronous work that overruns it is discarded as `unverified`. Chain runs share the
+  sandbox state and control plane, so `run_chain` holds one process-wide lock: within a
+  process, runs on any thread or event loop never interleave, and a cancelled waiter never
+  strands the lock, even if its event loop is closed (other sandbox users such as
+  `whatif.py` are serialized only by the dashboard's lock). Blocked, unreachable and a zero residual hold "within the tested model,
+  scope and budget" only.
+  API change: the what-if's `greedy`, `realized_vnd` and `realized_removed_vnd` fields are
+  replaced by `verified_ranking` / `conditional_ranking`, `verified_realized_vnd` /
+  `conditional_realized_vnd` (nullable, plus `*_measured_vnd`, `evidence`, `unverified_hops`,
+  `evidence_gap_hops` and an `assumptions` mapping per run), `ranking_evidence`,
+  `unmeasured_controls` and `removed_vnd`. Chain reports add `evidence`, `exposure` and
+  `acquired_capabilities`; `start_capabilities` is now the starting foothold only.
 - **LLM chain planner** (`minired/chain_planner.py`): an optional LLM proposes the chain's
   hop order (AI generates); the oracle still verifies each hop and capabilities are granted
   only on a verified hop (code decides). Falls back to the deterministic planner with no
@@ -128,6 +163,21 @@ Honest scope: services share one process (in-process ASGI), so the control plane
 what-if keep working; it is a realistic topology and request path, not a distributed
 system. Run one service alone with
 `python -m sandbox_target.app.services wallet-svc --port 8101`.
+
+### Control-prioritisation benchmark (R0.7, pilot)
+```bash
+python -m minired.benchmark --config config/benchmark/r07_pilot.yaml --out docs/benchmarks/r07
+```
+Compares severity, graph choke-point and RedRadius what-if orderings, scored by the same
+evaluator (a chain re-execution) on the same evaluation scenarios, control set and effort
+**cap**. The cap is shared, but some selections spend less than it (see the Spent column).
+Ranking inputs differ by arm: the static baselines execute nothing to rank; severity-replay,
+graph-replay and the RedRadius chain arm re-execute candidate control sets on the scenario's
+chain; the isolated RedRadius arm ranks on all registered primitives, whatever the scenario.
+Strategies are pluggable (`minired.benchmark.register_strategy`). Results:
+[docs/benchmarks/r07/SUMMARY.md](docs/benchmarks/r07/SUMMARY.md). A pilot on two synthetic
+scenarios, not a general result. One run per process at a time. Legitimate-flow pass rate is
+`not measured` by the benchmark yet (the chain what-if now applies the business regression gate).
 
 The engine is **pluggable**: playbooks and their invariant checks self-register,
 routers auto-discover, and the planner/oracle are data-driven — **adding a playbook
@@ -211,7 +261,7 @@ cp .env.example .env     # MINIRED_ANTHROPIC_API_KEY — optional for the determ
 ```bash
 # 1. All self-checks (per-playbook e2e + momo_sim + dashboard + contracts)
 conda run -n minired python -m pytest tests/ -q
-#   => 118 passed
+#   => 217 tests, 212 pass (5 benchmark tests fail on main, see above)
 
 # 2. Run one playbook campaign end-to-end; prints a CONFIRMED finding + a PoC cURL
 conda run -n minired python -m minired.cli run config/campaigns/refund_race.yaml

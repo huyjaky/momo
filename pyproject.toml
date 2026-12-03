@@ -18,6 +18,8 @@ dependencies = [
     "tenacity",
     "anthropic",
     "openai",
+    "boto3",
+    "moto>=5",
 ]
 
 [project.optional-dependencies]

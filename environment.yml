@@ -20,6 +20,8 @@ dependencies:
       - tenacity
       - anthropic
       - openai
+      - boto3
+      - "moto>=5"
       - pytest
       - pytest-asyncio
       # momo_sim simulated-AWS layer (in-process mocks; tests import it)
