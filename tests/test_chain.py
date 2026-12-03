@@ -100,6 +100,20 @@ async def test_chain_what_if_is_cascade_and_effort_aware():
 
 
 @pytest.mark.asyncio
+async def test_cascade_explains_each_stage_and_how_it_spreads():
+    rep = await run_chain_from_profile(JUNIOR, ECO)
+    stages = {s.playbook: s for s in rep.cascade}
+    assert len(rep.cascade) == 9 and len(rep.services) == 9
+    p7 = stages["P7"]
+    assert p7.entry == "POST /deeplink/open" and p7.name
+    assert [b.id for b in p7.broken] == ["INV-TENANT-ISOLATION"] and p7.broken[0].description
+    assert {s["service"] for s in p7.spans} == {"miniapp-registry-svc"}
+    assert sorted(p7.unlocks) == ["P1", "P4", "P5", "P9"], "P7's grants open four services"
+    assert stages["P1"].enabled_by == ["P7"] and stages["P6"].unlocks == []
+    assert sum(i.amount_vnd for i in stages["P6"].impact) == 999_999
+
+
+@pytest.mark.asyncio
 async def test_hop_evidence_separates_fully_and_locally_verified():
     rep = await run_chain_from_profile(JUNIOR, ECO)
     ev = {h.playbook: h.evidence for h in rep.hops}

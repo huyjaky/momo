@@ -142,6 +142,41 @@ export interface CampaignState {
   started_at?: string;
   sequence_mermaid?: string; // attacker -> gateway -> microservices (gateway spans)
   topology_mermaid?: string;
+  cascade?: CascadeStep[];
+  services?: ServiceNode[];
+}
+
+// ── failure cascade: what one injected fault does, stage by stage ───────────
+export interface TraceSpan {
+  service: string;
+  store: string;
+  method: string;
+  path: string;
+  status: number;
+  ms: number;
+}
+
+export interface CascadeStep {
+  order: number;
+  playbook: string;
+  name: string;
+  claim: string;
+  entry: string;
+  cause: string;
+  boundary: string;
+  status: string; // verified | blocked
+  evidence: string; // fully_verified | locally_verified | blocked
+  spans: TraceSpan[];
+  broken: { id: string; description: string; severity: string; category: string }[];
+  impact: ImpactItem[];
+  enabled_by: string[];
+  granted: string[];
+  unlocks: string[];
+}
+
+export interface ServiceNode {
+  name: string;
+  store: string;
 }
 
 export type SentinelStatus =
@@ -292,6 +327,8 @@ export interface ChainReport {
   notes: string[];
   sequence_mermaid?: string;
   topology_mermaid?: string;
+  cascade?: CascadeStep[];
+  services?: ServiceNode[];
 }
 
 export interface Assumption {
