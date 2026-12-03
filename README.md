@@ -31,7 +31,7 @@ verified control ranking. The rationale and competitive research are in
 - **Control plane + what-if** (`sandbox_target/app/controls.py`, `minired/whatif.py`):
   9 controls, one per seeded vulnerability. Their state is a Python API only, so
   nothing reachable over HTTP can change it.
-- `conda run -n minired python -m pytest tests/ -q` → **99 passed**
+- `conda run -n minired python -m pytest tests/ -q` → **108 passed**
 - Every `config/campaigns/*.yaml` prints `[CONFIRMED] … invariant=INV-…` plus the observed VND.
 
 - **Cross-system chained assessment** (`minired/chain.py`, `minired/ecosystem.py`): an
@@ -175,7 +175,7 @@ cp .env.example .env     # MINIRED_ANTHROPIC_API_KEY — optional for the determ
 ```bash
 # 1. All self-checks (per-playbook e2e + momo_sim + dashboard + contracts)
 conda run -n minired python -m pytest tests/ -q
-#   => 99 passed
+#   => 108 passed
 
 # 2. Run one playbook campaign end-to-end; prints a CONFIRMED finding + a PoC cURL
 conda run -n minired python -m minired.cli run config/campaigns/refund_race.yaml
